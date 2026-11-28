@@ -612,6 +612,9 @@ export default function App() {
    * 对面照着填完就能进 —— 少一次「你等一下我看下地址」的往返。
    */
   const [inviteCopyStatus, setInviteCopyStatus] = useState<'copied' | 'failed' | null>(null);
+  const [signalingCopy, setSignalingCopy] = useState<{ roomCode: string; address: string; ok: boolean } | null>(null);
+  const signalingCopyStatus = signalingCopy && signalingCopy.roomCode === room?.roomCode && signalingCopy.address === validInviteAddress
+    ? (signalingCopy.ok ? 'room.copied' : 'room.copyFailed') : null;
   const copiedTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
   useEffect(
     () => () => {
@@ -1639,12 +1642,6 @@ export default function App() {
                 {t(page === 'room' ? 'sidebar.room' : 'sidebar.share')}
               </button>)}
             </div>
-            {inRoom && <div className="sidebar-summary">
-              <span role="status">{connected ? fmt('sidebar.roomSummary', { n: members.length }) : t('status.host.disconnected')}</span>
-              <button type="button" className="btn btn--tiny" onClick={() => void copyInvite()} disabled={!validInviteAddress || !connected} title={t('room.copyInviteTitle')}>
-                {t(inviteCopyStatus === 'copied' ? 'room.copied' : inviteCopyStatus === 'failed' ? 'room.copyFailed' : 'room.copyInvite')}
-              </button>
-            </div>}
             {inviteNeedsAttention && <div className="sidebar-warning">
               <span role="status">{t(cloudInvite && !inviteCanRetry ? 'room.invitePreparing' : 'room.inviteUnavailable')}</span>
               {inviteCanRetry && <button type="button" className="btn btn--tiny" disabled={busy || tunnelBusy} onClick={() => { setConnectionError(null); void handleToggleTunnel(true); }}>
@@ -1668,50 +1665,77 @@ export default function App() {
           {!inRoom && tunnel?.enabled && (tunnel.state === 'starting' || tunnel.state === 'running') && <button type="button" className="btn btn--ghost" disabled={busy || tunnelBusy} onClick={() => void handleToggleTunnel(false)}>
             {t('room.closeInvite')}
           </button>}
-          {room && <section className="panel panel--tight">
-            <h2>{t('room.title')}</h2>
+          </div>
 
-            <div className="roomcode">
-              <span className="roomcode__value">{room.roomCode}</span>
+          {room && <section className="panel room-panel" aria-labelledby="active-room-title">
+            <div className="room-panel__header">
+              <h2 id="active-room-title">{t('room.title')} <span className="roomcode__value">{room.roomCode}</span></h2>
+              <span className="hint room-panel__online" role="status">{connected ? fmt('sidebar.roomSummary', { n: members.length }) : t('status.host.disconnected')}</span>
+              <button type="button" className="btn btn--tiny" onClick={() => void copyInvite()} disabled={!validInviteAddress || !connected} title={t('room.copyInviteTitle')}>
+                {t(inviteCopyStatus === 'copied' ? 'room.copied' : inviteCopyStatus === 'failed' ? 'room.copyFailed' : 'room.copyInvite')}
+              </button>
             </div>
 
-            <ul className="members">
-              {members.map((peer) => {
-                const isSelf = peer.peerId === room.self.peerId;
-                const link = links[peer.peerId];
-                return (
-                  <li key={peer.peerId} className="member">
-                    <span className="member__name">
-                      {isTauri && <SpeakingMark active={speakingIds.has(peer.peerId)} />}
-                      {peer.nickname}
-                      {isSelf && <span className="member__self">{t('room.memberSelf')}</span>}
-                    </span>
-                    <span className="member__tags">
-                      {peer.isHost && <span className="tag tag--host">{t('room.tagHost')}</span>}
-                      {isSelf && sharing && <span className="tag tag--live">{t('room.tagSharing')}</span>}
-                      {!isSelf && (
-                        <span className={`tag tag--link tag--link-${link?.state ?? 'new'}`}>
-                          {t(LINK_LABEL[link?.state ?? 'new'])}
-                        </span>
-                      )}
-                    </span>
-                  </li>
-                );
-              })}
-            </ul>
-            {roomConnectionError && <p className="hint hint--warn" role="alert">{roomConnectionError}</p>}
+            {room.self.isHost && validInviteAddress && <div className="room-signaling" role="group" aria-label={t('room.signalingAddress')}>
+              <div className="room-signaling__heading">
+                <span className="hint">{t('room.signalingAddress')}</span>
+                <a data-check-signaling-address href={new URL('/health', validInviteAddress).href} target="_blank" rel="noreferrer">
+                  {t('room.checkSignalingAddress')}
+                </a>
+              </div>
+              <div className="room-signaling__address-row">
+                <span className="room-signaling__address">{validInviteAddress}</span>
+                <button data-copy-signaling-address type="button" className="room-signaling__copy"
+                  aria-label={t('room.copySignalingAddress')} title={t('room.copySignalingAddress')} onClick={async () => {
+                  const ok = await writeClipboard(validInviteAddress);
+                  setSignalingCopy({ roomCode: room.roomCode, address: validInviteAddress, ok });
+                }}>
+                  <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+                    <rect x="8" y="8" width="13" height="13" rx="2" />
+                    <path d="M16 5V4a1 1 0 0 0-1-1H5a2 2 0 0 0-2 2v10a1 1 0 0 0 1 1h1" />
+                  </svg>
+                </button>
+                <span className="hint room-signaling__copy-status" role="status">{signalingCopyStatus && t(signalingCopyStatus)}</span>
+              </div>
+            </div>}
 
-            <button
-              type="button"
-              className="btn btn--ghost"
-              onClick={() => void run(() => session.leaveRoom())}
-              disabled={busy}
-            >
-              {t('room.leave')}
-            </button>
+            <div className="room-panel__members">
+              <ul className="members">
+                {members.map((peer) => {
+                  const isSelf = peer.peerId === room.self.peerId;
+                  const link = links[peer.peerId];
+                  return (
+                    <li key={peer.peerId} className="member">
+                      <span className="member__name">
+                        {isTauri && <SpeakingMark active={speakingIds.has(peer.peerId)} />}
+                        {peer.nickname}
+                        {isSelf && <span className="member__self">{t('room.memberSelf')}</span>}
+                      </span>
+                      <span className="member__tags">
+                        {peer.isHost && <span className="tag tag--host">{t('room.tagHost')}</span>}
+                        {isSelf && sharing && <span className="tag tag--live">{t('room.tagSharing')}</span>}
+                        {!isSelf && (
+                          <span className={`tag tag--link tag--link-${link?.state ?? 'new'}`}>
+                            {t(LINK_LABEL[link?.state ?? 'new'])}
+                          </span>
+                        )}
+                      </span>
+                    </li>
+                  );
+                })}
+              </ul>
+              <button
+                type="button"
+                className="btn btn--ghost btn--tiny"
+                onClick={() => void run(() => session.leaveRoom())}
+                disabled={busy}
+              >
+                {t('room.leave')}
+              </button>
+            </div>
+            {roomConnectionError && <p className="hint hint--warn" role="alert">{roomConnectionError}</p>}
           </section>}
 
-          </div>
           <div id="sidebar-page-share" className="sidebar-page" role="tabpanel" aria-labelledby="sidebar-tab-share" hidden={sidePage !== 'share'}>
           {inRoom && <section className="panel panel--tight share-source">
             <h2>{t('share.title')}</h2>

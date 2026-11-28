@@ -318,6 +318,13 @@ try {
   assert.equal(decoded.room, room);
   assert.equal(decoded.signaling, useCloudflare ? 'cloudflare' : 'ip');
   assert.equal(decoded.mediaPolicy, mediaPolicy);
+  assert.equal(await hostEval('document.querySelector("[data-check-signaling-address]").href'), new URL('/health', address).href);
+  await click(hostEval, '[data-copy-signaling-address]');
+  await until(() => hostEval(`window.__copiedInvite === ${JSON.stringify(address)}`), 'copy the signaling address without the room code');
+  await click(hostEval, '#sidebar-tab-share');
+  await until(() => hostEval(`['.roomcode__value', '[data-check-signaling-address]', '[data-copy-signaling-address]', '.room-panel .members', '.room-panel__members button'].every(selector => document.querySelector(selector)?.getClientRects().length)`), 'room information and actions stay visible on the sharing tab');
+  await screenshot(hostEval, 'room-on-sharing-tab');
+  await click(hostEval, '#sidebar-tab-room');
   const guests = [];
   let firstPeerId;
   let secondPeerId;
@@ -340,6 +347,7 @@ try {
       await guest.evaluate('document.querySelector(".connection-submit").click()');
     }
     await until(() => guest.evaluate(`document.querySelector('.roomcode__value')?.textContent.trim() === ${JSON.stringify(room)}`), `guest ${i} joined room`);
+    if (!legacy) assert.equal(await guest.evaluate('Boolean(document.querySelector("[data-copy-signaling-address]"))'), false);
     if (!legacy) assert.equal(await guest.evaluate('localStorage.getItem("gs.connectionConfig")'), savedConfig);
     if (i === 2) {
       secondPeerId = await until(() => peerNamed(hostEval, 'Guest 2'), 'voice-only member has local audio controls');

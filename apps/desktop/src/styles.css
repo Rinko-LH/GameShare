@@ -475,9 +475,7 @@ body {
 .app__side[hidden] { display: none; }
 .sidebar-header { flex-shrink: 0; display: grid; gap: 8px; padding-top: 3px; }
 .app__body--side-framed .sidebar-header { padding-top: 12px; }
-.sidebar-summary, .sidebar-warning { display: flex; align-items: center; justify-content: space-between; gap: 8px; font-size: 12px; flex-wrap: wrap; }
-.sidebar-summary { padding: 2px 0 8px; border-bottom: 1px solid var(--border); }
-.sidebar-warning { color: var(--warn); }
+.sidebar-warning { display: flex; align-items: center; justify-content: space-between; gap: 8px; font-size: 12px; flex-wrap: wrap; color: var(--warn); }
 .sidebar-tabs {
   --segment-gap: 4px;
   --segment-radius: 7px;
@@ -700,12 +698,6 @@ body {
   padding: 2px 8px;
   font-size: 11.5px;
   border-radius: 6px;
-}
-
-/* 房间码那两个按钮（复制 / 复制邀请）在按下后会换成「已复制」三个字。
-   字数一变宽度就跳，旁边那个按钮跟着左右晃一下 —— 卡住最小宽度就稳了。 */
-.roomcode .btn--tiny {
-  min-width: 64px;
 }
 
 /* 复制成功的短暂反馈。剪贴板是看不见的，不给一点动静用户没法判断成没成，
@@ -976,27 +968,39 @@ body {
 
 /* ---------------- 风险提示 ---------------- */
 
-/* 反作弊那条提示不能长得像普通 hint：它需要被一眼看到，所以给个有边框的块。
-   默认收成一行按钮，点开才铺开说明。 */
-.roomcode {
-  display: flex;
-  align-items: center;
-  gap: 6px;
-  padding: 7px 9px;
-  border: 1px solid var(--border-strong);
-  border-radius: 9px;
-  background: var(--bg-input);
-}
+.room-panel { gap: 6px; padding: 8px 0; }
+.room-panel__header { display: flex; align-items: center; flex-wrap: wrap; gap: 4px 8px; }
+.room-panel__header h2 { white-space: nowrap; }
+.room-panel__online { flex: 1 0 auto; }
+.room-panel__members { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: start; gap: 8px; }
 
 .roomcode__value {
-  flex: 1;
-  min-width: 0;
   font-family: ui-monospace, 'Cascadia Mono', Consolas, monospace;
-  font-size: 17px;
+  font-size: 14px;
   font-weight: 600;
-  letter-spacing: 3px;
+  letter-spacing: 1px;
   color: var(--accent);
 }
+
+.room-signaling { display: grid; gap: 2px; }
+.room-signaling__heading { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 8px; font-size: 12px; }
+.room-signaling__heading a { color: var(--accent); }
+.room-signaling__address-row { display: flex; align-items: center; gap: 4px; }
+.room-signaling__address { min-width: 0; overflow-wrap: anywhere; user-select: text; font-size: 12px; }
+.room-signaling__copy {
+  display: inline-grid;
+  place-items: center;
+  flex: none;
+  width: 28px;
+  height: 28px;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: var(--text);
+  cursor: pointer;
+}
+.room-signaling__copy:hover { color: var(--accent); }
+.room-signaling__copy-status { flex: none; white-space: nowrap; }
 
 .badge {
   padding: 0 6px;
