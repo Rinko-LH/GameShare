@@ -12,6 +12,7 @@ const exe = path.resolve(process.argv[2]);
 const development = process.argv.includes('--dev');
 const captureScreenshots = process.argv.includes('--screenshots');
 const useCloudflare = process.argv.includes('--cloudflare');
+const mediaPolicy = process.argv.includes('--lan-media') ? 'local-auto' : 'internet-auto';
 const electronArg = process.argv.find((argument) => argument.startsWith('--electron='));
 const electronExe = electronArg && path.resolve(electronArg.slice('--electron='.length));
 const profiles = path.resolve(import.meta.dirname, '../../../.cache/tauri-client-check', randomUUID());
@@ -232,7 +233,11 @@ try {
   let address = networks.lanUrls[0] ?? networks.publicV4Urls[0] ?? networks.publicV6Urls[0];
   assert.ok(address, 'Test requires a non-loopback adapter');
   await click(hostEval, `[data-signaling="${useCloudflare ? 'cloudflare' : 'ip'}"]`);
-  await click(hostEval, '[data-media-policy="internet-auto"]');
+  await click(hostEval, `[data-media-policy="${mediaPolicy}"]`);
+  assert.equal(await hostEval(`document.querySelector('[data-media-policy="${mediaPolicy}"]').getAttribute('aria-pressed')`), 'true');
+  if (mediaPolicy === 'local-auto') {
+    assert.equal(await hostEval('Boolean(document.querySelector("[data-media-ip]"))'), false);
+  }
   if (useCloudflare) {
     // Public smoke tests must never forward to a different instance already on port 8080.
     const local = await hostEval('window.gameShare.server.setEnabled(true)');
@@ -245,6 +250,10 @@ try {
     assert.equal(tunnel.state, 'stopped');
     assert.equal(tunnel.available, true);
   } else {
+    if (mediaPolicy === 'local-auto' && new Set([...networks.lanUrls, ...networks.publicV4Urls, ...networks.publicV6Urls]).size > 1) {
+      assert.equal(await hostEval('document.querySelector("[data-room-address=local]").value'), '',
+        'The host must choose a reachable interface when several addresses are available');
+    }
     await fill(hostEval, '[data-room-address=local]', address);
   }
   await clickText(hostEval, '创建房间');
@@ -308,6 +317,7 @@ try {
   assert.equal(decoded.server, address);
   assert.equal(decoded.room, room);
   assert.equal(decoded.signaling, useCloudflare ? 'cloudflare' : 'ip');
+  assert.equal(decoded.mediaPolicy, mediaPolicy);
   const guests = [];
   let firstPeerId;
   let secondPeerId;

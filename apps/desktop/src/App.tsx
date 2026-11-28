@@ -394,7 +394,8 @@ export default function App() {
   /** 本机候选只用于邀请地址选择，不能代替朋友侧的可达性验证。 */
   const publicServerUrls = [...(embeddedServer?.publicV4Urls ?? []), ...(embeddedServer?.publicV6Urls ?? [])];
   const directServerUrls = [...new Set([...(embeddedServer?.lanUrls ?? []), ...publicServerUrls])];
-  const defaultDirectAddress = isTauri || directServerUrls.length === 1 ? directServerUrls[0] ?? null : null;
+  const autoSelectDirectAddress = directServerUrls.length === 1 || (isTauri && connectionConfig.mediaPolicy !== 'local-auto');
+  const defaultDirectAddress = autoSelectDirectAddress ? directServerUrls[0] ?? null : null;
   const inviteAddress = inRoom && !/^https?:\/\/(?:localhost|127\.0\.0\.1|\[::1\])(?::\d+)?(?:\/|$)/i.test(serverUrl) ? serverUrl
     : connectionConfig.signaling === 'cloudflare' ? tunnelUrl
     : selectedInviteAddress ?? (connectionConfig.signaling === 'ip' ? defaultDirectAddress : null);
