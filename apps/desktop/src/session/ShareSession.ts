@@ -219,7 +219,7 @@ const INITIAL_STATE: SessionState = {
 export class ShareSession {
   readonly signaling: SignalingClient;
   readonly capture = new CaptureManager();
-  readonly mic = new MicCapture();
+  readonly mic = new MicCapture(globalThis.window?.gameShare?.runtime === 'tauri');
 
   #mesh: MeshManager | null = null;
   #roomRecovery: { join?: Promise<RoomJoinedPayload> } | null = null;
@@ -231,6 +231,7 @@ export class ShareSession {
   };
   #appAudioMuted = false;
   #micRequest = 0;
+  #micStarting = false;
   #voiceHeld = { button: false, keyboard: false };
   #incomingSharePauses: ReadonlyMap<string, ShareReceptionPause> = new Map();
   #requestedViewThumbnails = new Set<string>();
@@ -859,16 +860,18 @@ export class ShareSession {
    * 「失败就静音继续」那种降级 —— 用户以为自己在说话、对面什么都听不到，
    * 比直接报错难查得多。
    */
-  async setMicEnabled(enabled: boolean): Promise<void> {
+  async setMicEnabled(enabled: boolean, deviceId?: string): Promise<void> {
     if (!enabled) {
       this.#stopMic('用户关闭');
       return;
     }
-    if (this.mic.live) return;
+    if (this.#micStarting || (this.mic.live && deviceId === undefined)) return;
 
     const request = ++this.#micRequest;
+    const switchingDevice = this.mic.live;
+    this.#micStarting = true;
     try {
-      const track = await this.mic.start();
+      const track = await this.mic.start(deviceId);
       if (request !== this.#micRequest) return;
       // 按住模式先静音再挂轨，避免初始化时将真实声音发出去。
       track.enabled = false;
@@ -884,23 +887,32 @@ export class ShareSession {
     } catch (err) {
       if (request !== this.#micRequest) return;
       const message = err instanceof Error ? err.message : String(err);
+      if (switchingDevice && this.mic.live) {
+        this.#patch({ micError: message });
+        throw err;
+      }
       this.mic.stop();
       this.#mesh?.setLocalTrack('voice', null);
       this.#patch({ micEnabled: false, micTransmitting: false, micError: message, micSettings: null });
       this.pushLog(`麦克风开启失败：${message}`);
       throw err;
+    } finally {
+      if (request === this.#micRequest) this.#micStarting = false;
     }
   }
 
   /** 关麦的内部实现：真正释放设备。所有「非用户主动」的关闭路径也走这里。 */
   #stopMic(reason: string): void {
     this.#micRequest++;
+    this.#micStarting = false;
     this.#voiceHeld = { button: false, keyboard: false };
     const wasEnabled = this.mic.live || this.#state.micEnabled;
     if (this.mic.track) this.mic.track.enabled = false;
     this.mic.stop();
     this.#mesh?.setLocalTrack('voice', null);
-    if (wasEnabled || this.#state.micTransmitting) this.#patch({ micEnabled: false, micTransmitting: false, micSettings: null });
+    if (wasEnabled || this.#state.micTransmitting) {
+      this.#patch({ micEnabled: false, micTransmitting: false, micSettings: null, micError: null });
+    }
     if (wasEnabled) this.pushLog(`麦克风已关闭（${reason}）`);
   }
 

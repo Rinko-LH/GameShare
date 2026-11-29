@@ -39,21 +39,31 @@ export interface MicFailure {
   name: string;
 }
 
+interface ActiveMic {
+  deviceId: string;
+  input: MediaStreamTrack;
+  output: MediaStreamTrack;
+  gain: GainNode | null;
+  stop: () => void;
+}
+
 export class MicCapture {
-  #stream: MediaStream | null = null;
-  #track: MediaStreamTrack | null = null;
+  #active: ActiveMic | null = null;
+  #cancelStart: (() => void) | null = null;
   #failure: MicFailure | null = null;
-  #starting = false;
-  #generation = 0;
+  #volume = 1;
   /** 设备被拔出时通知上层（与「用户主动关麦」区分开） */
   #onDeviceLost: (() => void) | null = null;
 
+  constructor(private readonly controlVolume = false) {}
+
   get track(): MediaStreamTrack | null {
-    return this.#track;
+    return this.#active?.output ?? null;
   }
 
   get live(): boolean {
-    return this.#track !== null && this.#track.readyState === 'live';
+    const active = this.#active;
+    return active !== null && active.input.readyState === 'live' && active.output.readyState === 'live';
   }
 
   get failure(): MicFailure | null {
@@ -61,7 +71,7 @@ export class MicCapture {
   }
 
   get settings(): MicSettings | null {
-    const track = this.#track;
+    const track = this.#active?.input;
     if (!track) return null;
     const s = track.getSettings();
     return {
@@ -79,6 +89,12 @@ export class MicCapture {
     this.#onDeviceLost = handler;
   }
 
+  setVolume(volume: number): void {
+    this.#volume = volume;
+    const gain = this.#active?.gain;
+    if (gain) gain.gain.setTargetAtTime(volume, gain.context.currentTime, 0.015);
+  }
+
   /**
    * 开启麦克风。重复调用是幂等的（已经在采就直接返回现有轨道）。
    *
@@ -86,82 +102,93 @@ export class MicCapture {
    * 要么明确改用别的方案 —— 绝不允许悄悄降级成「一路没声音的麦克风轨」，
    * 那会让用户以为自己在说话，其实对面什么都听不到。
    */
-  async start(): Promise<MediaStreamTrack> {
-    if (this.live && this.#track) return this.#track;
-    if (this.#starting) {
+  async start(deviceId = ''): Promise<MediaStreamTrack> {
+    if (this.live && this.#active?.deviceId === deviceId) return this.#active.output;
+    if (this.#cancelStart) {
       throw new Error('麦克风正在开启中，重复调用请等上一次结果');
     }
 
-    this.#starting = true;
-    const generation = ++this.#generation;
+    let context: AudioContext | undefined;
+    let stream: MediaStream | undefined;
+    let output: MediaStreamTrack | undefined;
+    const stop = () => {
+      output?.stop();
+      stream?.getTracks().forEach(track => track.stop());
+      if (context) void context.close().catch(() => undefined);
+      context = stream = output = undefined;
+    };
+    this.#cancelStart = stop;
     this.#failure = null;
     try {
-      const stream = await navigator.mediaDevices.getUserMedia({
+      if (this.controlVolume) context = new AudioContext();
+      const capture = navigator.mediaDevices.getUserMedia({
         audio: {
+          ...(deviceId ? { deviceId: { exact: deviceId } } : {}),
           echoCancellation: true,
           noiseSuppression: true,
           autoGainControl: true,
         },
         video: false,
+      }).then(result => {
+        if (this.#cancelStart !== stop) {
+          result.getTracks().forEach(track => track.stop());
+          throw new Error('麦克风开启已取消');
+        }
+        stream = result;
+        return result;
       });
+      const [captured] = await Promise.all([capture, context?.resume()]);
+      if (this.#cancelStart !== stop) throw new Error('麦克风开启已取消');
 
-      if (generation !== this.#generation) {
-        stream.getTracks().forEach(track => track.stop());
-        throw new Error('麦克风开启已取消');
-      }
-
-      const track = stream.getAudioTracks()[0];
-      if (!track) {
-        for (const t of stream.getTracks()) t.stop();
+      const input = captured.getAudioTracks()[0];
+      if (!input || input.readyState !== 'live') {
         throw new Error('浏览器返回的麦克风流里没有音频轨');
       }
+      let gain: GainNode | null = null;
+      let track = input;
+      if (context) {
+        gain = context.createGain();
+        gain.gain.value = this.#volume;
+        const destination = context.createMediaStreamDestination();
+        destination.channelCount = 1;
+        context.createMediaStreamSource(captured).connect(gain).connect(destination);
+        track = destination.stream.getAudioTracks()[0];
+        output = track;
+        // 新轨必须等语音门控放行，切换设备时也遵守按住说话模式。
+        track.enabled = false;
+      }
 
-      this.#stream = stream;
-      this.#track = track;
+      this.#active?.stop();
+      this.#active = { deviceId, input, output: track, gain, stop };
 
       // 设备被拔出 / 被系统回收（拔耳机、USB 声卡掉线）时要能感知到，
       // 否则界面会一直显示「麦克风开」而实际早就没在采了。
-      track.addEventListener('ended', () => {
-        if (this.#track !== track) return;
+      input.addEventListener('ended', () => {
+        if (this.#active?.input !== input) return;
         this.stop();
         this.#onDeviceLost?.();
-      });
+      }, { once: true });
 
       return track;
     } catch (err) {
       const failure: MicFailure = {
         name: err instanceof Error ? err.name : 'Error',
-        message: describeMicError(err),
+        message: describeMicError(err, deviceId),
       };
-      if (generation === this.#generation) this.#failure = failure;
+      stop();
+      if (this.#cancelStart === stop) this.#failure = failure;
       throw new Error(failure.message);
     } finally {
-      if (generation === this.#generation) this.#starting = false;
+      if (this.#cancelStart === stop) this.#cancelStart = null;
     }
   }
 
   /** 关麦：真正 stop 掉轨道并释放设备 */
   stop(): void {
-    this.#generation++;
-    this.#starting = false;
-    if (this.#track) {
-      try {
-        this.#track.stop();
-      } catch {
-        // 已停止的轨道重复 stop 会抛，忽略
-      }
-    }
-    if (this.#stream) {
-      for (const t of this.#stream.getTracks()) {
-        try {
-          t.stop();
-        } catch {
-          // 同上
-        }
-      }
-    }
-    this.#track = null;
-    this.#stream = null;
+    this.#cancelStart?.();
+    this.#cancelStart = null;
+    this.#active?.stop();
+    this.#active = null;
   }
 }
 
@@ -170,9 +197,12 @@ export class MicCapture {
  *
  * 原文是 `NotAllowedError: Permission denied` 这类术语，用户看到只会以为程序坏了。
  */
-function describeMicError(err: unknown): string {
+function describeMicError(err: unknown, deviceId: string): string {
   const name = err instanceof Error ? err.name : '';
   const raw = err instanceof Error ? err.message : String(err);
+  if (deviceId && (name === 'NotFoundError' || (name === 'OverconstrainedError' && (err as OverconstrainedError).constraint === 'deviceId'))) {
+    return '所选麦克风不可用。请重新连接设备，或选择默认设备。';
+  }
 
   switch (name) {
     case 'NotAllowedError':

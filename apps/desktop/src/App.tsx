@@ -1,5 +1,5 @@
 import { VIDEO_QUALITY_PRESETS, readVideoQuality, saveVideoQuality, type VideoQualityPreset } from './video-resolution';
-import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
+import { Fragment, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
 
 import type { PeerInfo } from '@game-share/protocol';
 import { DEFAULT_SIGNALING_URL, normalizeSignalingAddress, remoteAudioAudience } from '@game-share/shared';
@@ -24,6 +24,8 @@ import { ApplicationAudioPicker } from './ApplicationAudioPicker';
 import { ShareViewer, type ShareViewerParticipant } from './ShareViewer';
 import { SpeakingMark } from './SpeakingPlayers';
 import { VoicePanel, useVoiceHotkey } from './VoicePanel';
+import { AudioDevicePanel } from './AudioDevicePanel';
+import { readAudioDevicePreferences, saveAudioDevicePreferences, useAudioDeviceList, type AudioDevicePreferences } from './audio-devices';
 import { readVoicePreferences } from './voice-settings';
 import { prepareSelectedMediaIp } from './media/uu-permission';
 import { readNicknamePreference } from './nickname-preference';
@@ -117,6 +119,31 @@ export default function App() {
   const t = useI18n();
 
   const isTauri = window.gameShare?.runtime === 'tauri';
+  const [audioDevices, setAudioDevices] = useState(readAudioDevicePreferences);
+  const [micSwitching, setMicSwitching] = useState(false);
+  const [failedOutput, setFailedOutput] = useState('');
+  const deviceList = useAudioDeviceList(isTauri, state.micEnabled);
+  const canSelectOutput = typeof HTMLMediaElement.prototype.setSinkId === 'function';
+  const outputAvailable = canSelectOutput && audioDevices.outputDeviceId !== failedOutput &&
+    deviceList.devices?.some(device => device.kind === 'audiooutput' && device.deviceId === audioDevices.outputDeviceId);
+  const outputDeviceId = isTauri && outputAvailable ? audioDevices.outputDeviceId : '';
+
+  useEffect(() => {
+    if (isTauri) saveAudioDevicePreferences(audioDevices);
+  }, [audioDevices, isTauri]);
+  useEffect(() => {
+    if (isTauri) session.mic.setVolume(audioDevices.inputVolume);
+  }, [audioDevices.inputVolume, isTauri, session]);
+  useEffect(() => {
+    if (failedOutput && deviceList.devices && !deviceList.devices.some(device => device.deviceId === failedOutput)) {
+      setFailedOutput('');
+    }
+  }, [deviceList.devices, failedOutput]);
+
+  const updateAudioDevices = (patch: Partial<AudioDevicePreferences>) => {
+    if (patch.outputDeviceId !== undefined) setFailedOutput('');
+    setAudioDevices(current => ({ ...current, ...patch }));
+  };
   const [savedConnectionConfig, setSavedConnectionConfig] = useState<ConnectionConfig>(() => {
     const config = readConnectionConfig();
     return isTauri && config.mediaPolicy === 'local-auto'
@@ -729,6 +756,18 @@ export default function App() {
     },
     [session],
   );
+
+  const selectMic = (deviceId: string) => {
+    if (!session.getState().micEnabled) {
+      updateAudioDevices({ inputDeviceId: deviceId });
+      return;
+    }
+    setMicSwitching(true);
+    void run(async () => {
+      await session.setMicEnabled(true, deviceId);
+      updateAudioDevices({ inputDeviceId: deviceId });
+    }).finally(() => setMicSwitching(false));
+  };
 
   const refreshSources = useCallback(async () => {
     setSourceError(null);
@@ -1452,6 +1491,9 @@ export default function App() {
         prefOf={peerAudioOf}
         remoteSharing={remoteSharing}
         selfPeerId={room?.self.peerId}
+        outputDeviceId={outputDeviceId}
+        outputVolume={isTauri ? audioDevices.outputVolume : 1}
+        onOutputError={setFailedOutput}
       />
       <header className="app__header">
         <div className="app__header-left">
@@ -1913,7 +1955,15 @@ export default function App() {
                 {qualityControl}
               </div>
             </section>
-            <VoicePanel session={session} busy={busy} visible={!sideCollapsed && sidePage === 'share'} run={run} binding={voiceBinding} setBinding={setVoiceBinding} recording={voiceRecording} setRecording={setVoiceRecording} error={voiceHotkeyError} />
+            <VoicePanel session={session} busy={busy} visible={!sideCollapsed && sidePage === 'share'} run={run}
+              binding={voiceBinding} setBinding={setVoiceBinding} recording={voiceRecording} setRecording={setVoiceRecording}
+              error={voiceHotkeyError} deviceId={isTauri ? audioDevices.inputDeviceId : undefined}>
+              {isTauri && <AudioDevicePanel preferences={audioDevices} deviceList={deviceList} busy={busy}
+                micSwitching={micSwitching} inputSwitchError={state.micEnabled && Boolean(state.micError)}
+                canSelectOutput={canSelectOutput}
+                outputFallback={Boolean(audioDevices.outputDeviceId && deviceList.devices && !outputDeviceId)}
+                onChange={updateAudioDevices} onSelectInput={selectMic} />}
+            </VoicePanel>
           </div>
           </div>
         </aside>
@@ -2416,6 +2466,9 @@ function RemoteAudioOutlet({
   prefOf,
   remoteSharing,
   selfPeerId,
+  outputDeviceId,
+  outputVolume,
+  onOutputError,
 }: {
   /** 房间里的远端成员（不含自己） */
   peers: readonly PeerInfo[];
@@ -2427,6 +2480,9 @@ function RemoteAudioOutlet({
   remoteSharing: Record<string, boolean>;
   /** 自己的 peerId */
   selfPeerId: string | undefined;
+  outputDeviceId: string;
+  outputVolume: number;
+  onOutputError: (deviceId: string) => void;
 }) {
   /**
    * 「该给谁放声音」交给纯函数判据（`packages/shared/src/voice-audience.ts`），
@@ -2444,70 +2500,74 @@ function RemoteAudioOutlet({
 
   return (
     <>
-      {audience.map((peerId) => (
-        <RemoteAudioPair
-          key={peerId}
-          peerId={peerId}
-          tracks={tracks[peerId] ?? null}
-          pref={prefOf(peerId)}
-        />
-      ))}
+      {audience.map((peerId) => {
+        const pref = prefOf(peerId);
+        const voice = tracks[peerId]?.voice;
+        const appAudio = tracks[peerId]?.appAudio;
+        const volume = pref.masterVol * outputVolume;
+        return <Fragment key={peerId}>
+          {voice && <RemoteAudioTrack peerId={peerId} role="voice" track={voice}
+            muted={pref.masterMuted || pref.voiceMuted} volume={volume * pref.voiceVol}
+            deviceId={outputDeviceId} onOutputError={onOutputError} />}
+          {appAudio && <RemoteAudioTrack peerId={peerId} role="share" track={appAudio}
+            muted={pref.shareReceptionPause === 'picture-and-audio' || pref.masterMuted || pref.appMuted}
+            volume={volume * pref.appVol} deviceId={outputDeviceId} onOutputError={onOutputError} />}
+        </Fragment>;
+      })}
     </>
   );
 }
 
 /**
- * 单个 peer 的两条角色音轨。
- *
- * 拆成独立组件是为了让 `key` 挂在 peerId 上：父组件重渲染时
- * React 按 key 复用同一个实例，`<audio>` 元素因此不会被拆掉重建。
+ * 每个角色复用自己的播放器。输出切换串行执行，确保最后一次设备选择生效。
  */
-function RemoteAudioPair({
-  peerId,
-  tracks,
-  pref,
+function RemoteAudioTrack({
+  peerId, role, track, muted, volume, deviceId, onOutputError,
 }: {
   peerId: string;
-  tracks: RemoteTracks | null;
-  pref: PeerAudioPref;
+  role: 'voice' | 'share';
+  track: MediaStreamTrack;
+  muted: boolean;
+  volume: number;
+  deviceId: string;
+  onOutputError: (deviceId: string) => void;
 }) {
-  const voiceRef = useRef<HTMLAudioElement | null>(null);
-  const appAudioRef = useRef<HTMLAudioElement | null>(null);
+  const ref = useRef<HTMLAudioElement>(null);
+  const routing = useRef(Promise.resolve());
+  const stream = useMemo(() => new MediaStream([track]), [track]);
 
-  const voiceTrack = tracks?.voice ?? null;
-  const appAudioTrack = tracks?.appAudio ?? null;
-  const voiceStream = useMemo(
-    () => (voiceTrack ? new MediaStream([voiceTrack]) : null),
-    [voiceTrack],
-  );
-  const appAudioStream = useMemo(
-    () => (appAudioTrack ? new MediaStream([appAudioTrack]) : null),
-    [appAudioTrack],
-  );
-
-  /**
-   * 轨道变化只换 `srcObject`，不新起元素 —— 元素是同一个，
-   * 所以换源期间不会把正在播的声音打断成一段空白。
-   */
   useEffect(() => {
-    const pairs: Array<[HTMLAudioElement | null, MediaStream | null, boolean, number]> = [
-      [voiceRef.current, voiceStream, pref.masterMuted || pref.voiceMuted, pref.voiceVol * pref.masterVol],
-      [appAudioRef.current, appAudioStream, pref.shareReceptionPause === 'picture-and-audio' || pref.masterMuted || pref.appMuted, pref.appVol * pref.masterVol],
-    ];
-    for (const [el, nextStream, muted, volume] of pairs) {
-      if (!el) continue;
-      el.muted = muted;
-      el.volume = volume;
-      if (el.srcObject !== nextStream) el.srcObject = nextStream;
-      if (nextStream) void el.play().catch(() => undefined);
-    }
-  }, [voiceStream, appAudioStream, pref]);
+    const player = ref.current!;
+    player.volume = volume;
+  }, [volume]);
 
-  return (
-    <>
-      {voiceStream && <audio ref={voiceRef} data-audio-peer={peerId} data-audio-role="voice" autoPlay playsInline />}
-      {appAudioStream && <audio ref={appAudioRef} data-audio-peer={peerId} data-audio-role="share" autoPlay playsInline />}
-    </>
-  );
+  useEffect(() => {
+    const player = ref.current!;
+    return () => { player.srcObject = null; };
+  }, []);
+
+  useEffect(() => {
+    const player = ref.current!;
+    let active = true;
+    routing.current = routing.current.then(async () => {
+      if (!active) return;
+      try {
+        if (typeof player.setSinkId === 'function' && player.sinkId !== deviceId) {
+          await player.setSinkId(deviceId);
+        }
+      } catch {
+        if (active && deviceId) {
+          onOutputError(deviceId);
+          return;
+        }
+      }
+      if (!active) return;
+      if (player.srcObject !== stream) player.srcObject = stream;
+      void player.play().catch(() => undefined);
+    });
+    return () => { active = false; };
+  }, [deviceId, onOutputError, stream]);
+
+  return <audio ref={ref} data-audio-peer={peerId} data-audio-role={role} muted={muted} autoPlay playsInline />;
 }
 

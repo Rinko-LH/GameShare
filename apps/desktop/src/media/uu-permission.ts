@@ -3,7 +3,7 @@ import { allowsMediaCandidate } from '../rtc/media-ip';
 import { native } from '../tauri-native';
 
 export function microphonePermission(): Promise<PermissionStatus | null> {
-  return navigator.permissions.query({ name: 'microphone' }).catch(() => null);
+  return navigator.permissions?.query({ name: 'microphone' }).catch(() => null) ?? Promise.resolve(null);
 }
 
 async function hasSelectedCandidate(address: string): Promise<boolean> {
@@ -32,8 +32,4 @@ export async function prepareSelectedMediaIp(address: string): Promise<void> {
   if (await hasSelectedCandidate(address)) return;
   const allowed = await native<boolean>('set_microphone_permission', { allow: true, english: getLang() === 'en' });
   if (!allowed) throw new Error(t('conn.microphonePermissionCancelled'));
-}
-
-export function resetMicrophonePermission(): Promise<boolean> {
-  return native<boolean>('set_microphone_permission', { allow: false, english: getLang() === 'en' });
 }

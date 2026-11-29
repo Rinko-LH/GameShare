@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState, useSyncExternalStore } from 'react';
+import { useEffect, useRef, useState, useSyncExternalStore, type ReactNode } from 'react';
 import type { ShareSession } from './session/ShareSession';
 import { t } from './i18n';
 import { bindingFromEvent, describeVoiceBinding, saveVoicePreferences, type VoiceBinding } from './voice-settings';
@@ -39,10 +39,12 @@ export function useVoiceHotkey(session: ShareSession, binding: VoiceBinding | nu
   return error;
 }
 
-export function VoicePanel({ session, busy, visible, run, binding, setBinding, recording, setRecording, error }: {
+export function VoicePanel({ session, busy, visible, run, binding, setBinding, recording, setRecording, error, deviceId, children }: {
   session: ShareSession; busy: boolean; visible: boolean; run: (fn: () => Promise<unknown>) => Promise<void>;
   binding: VoiceBinding | null; setBinding: (binding: VoiceBinding | null) => void;
   recording: boolean; setRecording: (recording: boolean) => void; error: string | null;
+  deviceId?: string;
+  children?: ReactNode;
 }) {
   const state = useSyncExternalStore(session.subscribe, session.getState);
   const { micEnabled, micTransmitting, micError, voiceMode, room } = state;
@@ -103,7 +105,7 @@ export function VoicePanel({ session, busy, visible, run, binding, setBinding, r
       <button type="button" data-voice-enable className="btn settings-option--divider-after"
         aria-label={t(micEnabled ? 'mic.opened' : 'mic.closed')}
         aria-pressed={micEnabled} title={t(micEnabled ? 'mic.on' : 'mic.off')}
-        disabled={busy} onClick={() => void run(() => session.setMicEnabled(!micEnabled))}>
+        disabled={busy} onClick={() => void run(() => session.setMicEnabled(!micEnabled, deviceId))}>
         <svg className="voice-control__mic-icon" width="16" height="16" viewBox="0 0 16 16" aria-hidden="true" focusable="false">
           <rect x="6" y="1.5" width="4" height="8" rx="2" />
           <path d="M3.75 7.5a4.25 4.25 0 0 0 8.5 0M8 11.75v2.5M6 14.25h4" />
@@ -162,6 +164,7 @@ export function VoicePanel({ session, busy, visible, run, binding, setBinding, r
       {error && <p className="hint hint--warn" data-voice-key-error>{error}</p>}
       {showTemporaryTalk && holdButton}
     </div>}
-    {micError && <p className="hint hint--warn">{micError}</p>}
+    {micError && (!isTauri || !micEnabled) && <p className="hint hint--warn" role="alert">{micError}</p>}
+    {children}
   </section>;
 }
