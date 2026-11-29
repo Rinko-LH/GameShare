@@ -386,12 +386,13 @@ struct Server {
     task: AbortHandle,
     io: SocketIo,
     dual: bool,
+    origin: String,
 }
 
 #[derive(Default)]
 pub struct Signaling(tokio::sync::Mutex<Option<Server>>);
 
-fn spawn(listener: TcpListener, dual: bool) -> Server {
+fn spawn(listener: TcpListener, dual: bool, instance: u64) -> Server {
     let rooms = Arc::new(Mutex::new(Rooms::default()));
     let (layer, io) = SocketIo::builder()
         .ping_interval(Duration::from_secs(20))
@@ -408,7 +409,7 @@ fn spawn(listener: TcpListener, dual: bool) -> Server {
         async move {
             let rooms = rooms.lock().unwrap();
             Json(
-                json!({"ok": true, "service": "game-share-signaling", "protocolVersion": 1,
+                json!({"ok": true, "service": "game-share-signaling", "protocolVersion": 1, "instance": instance,
                 "rooms": rooms.by_code.len(), "peers": rooms.membership.len(),
                 "uptimeSec": started.elapsed().as_secs(), "turn": {"enabled": false}}),
             )
@@ -427,15 +428,19 @@ fn spawn(listener: TcpListener, dual: bool) -> Server {
         let _ = axum::serve(listener, app).await;
     })
     .abort_handle();
-    Server { task, io, dual }
+    Server {
+        task,
+        io,
+        dual,
+        origin: String::new(),
+    }
 }
 
-async fn existing_origin() -> Option<String> {
-    for ip in [
-        IpAddr::V4(Ipv4Addr::LOCALHOST),
-        IpAddr::V6(Ipv6Addr::LOCALHOST),
-    ] {
-        let address = SocketAddr::new(ip, PORT);
+async fn verified_origin(
+    addresses: impl IntoIterator<Item = SocketAddr>,
+    instance: Option<u64>,
+) -> Option<String> {
+    for address in addresses {
         let result = tokio::time::timeout(Duration::from_millis(700), async {
             let mut stream = TcpStream::connect(address).await.ok()?;
             stream
@@ -452,8 +457,9 @@ async fn existing_origin() -> Option<String> {
             let payload: Value = serde_json::from_str(body).ok()?;
             (head.split_whitespace().nth(1) == Some("200")
                 && payload["ok"] == true
-                && payload["service"] == "game-share-signaling")
-                .then_some(format!("http://{address}"))
+                && payload["service"] == "game-share-signaling"
+                && instance.is_none_or(|value| payload["instance"].as_u64() == Some(value)))
+            .then_some(format!("http://{address}"))
         })
         .await;
         if let Ok(Some(url)) = result {
@@ -461,6 +467,87 @@ async fn existing_origin() -> Option<String> {
         }
     }
     None
+}
+
+async fn existing_origin() -> Option<String> {
+    verified_origin(
+        [
+            SocketAddr::new(Ipv4Addr::LOCALHOST.into(), PORT),
+            SocketAddr::new(Ipv6Addr::LOCALHOST.into(), PORT),
+        ],
+        None,
+    )
+    .await
+}
+
+async fn own_origin(dual: bool, instance: u64) -> Option<String> {
+    // A specific address can take precedence over a wildcard listener on Windows.
+    let loopbacks = dual
+        .then_some(IpAddr::V6(Ipv6Addr::LOCALHOST))
+        .into_iter()
+        .chain([IpAddr::V4(Ipv4Addr::LOCALHOST)]);
+    let addresses = if_addrs::get_if_addrs()
+        .unwrap_or_default()
+        .into_iter()
+        .filter_map(|entry| match entry.ip() {
+            IpAddr::V4(ip)
+                if !ip.is_loopback()
+                    && !ip.is_unspecified()
+                    && !ip.is_link_local()
+                    && !ip.is_multicast() =>
+            {
+                Some(IpAddr::V4(ip))
+            }
+            _ => None,
+        });
+    verified_origin(
+        loopbacks
+            .chain(addresses)
+            .map(|ip| SocketAddr::new(ip, PORT)),
+        Some(instance),
+    )
+    .await
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn verified_origin_skips_the_wrong_service_and_server_instance() {
+        tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()
+            .unwrap()
+            .block_on(async {
+                let other = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).await.unwrap();
+                let other_addr = other.local_addr().unwrap();
+                tokio::spawn(async move {
+                    axum::serve(other, Router::new()).await.unwrap();
+                });
+                let incumbent = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).await.unwrap();
+                let incumbent_addr = incumbent.local_addr().unwrap();
+                let incumbent = spawn(incumbent, false, 1);
+                let own = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).await.unwrap();
+                let own_addr = own.local_addr().unwrap();
+                let own = spawn(own, false, 2);
+
+                assert_eq!(
+                    verified_origin([other_addr, incumbent_addr], Some(2)).await,
+                    None
+                );
+                assert_eq!(
+                    verified_origin([other_addr, incumbent_addr], None).await,
+                    Some(format!("http://{incumbent_addr}")),
+                );
+                assert_eq!(
+                    verified_origin([other_addr, incumbent_addr, own_addr], Some(2)).await,
+                    Some(format!("http://{own_addr}")),
+                );
+                incumbent.task.abort();
+                own.task.abort();
+            });
+    }
 }
 
 #[derive(Serialize)]
@@ -518,14 +605,14 @@ fn loopback_url(dual: bool) -> String {
 }
 
 impl Signaling {
-    pub async fn loopback_origin(&self) -> Option<String> {
+    pub async fn local_origin(&self) -> Option<String> {
         let own = self
             .0
             .lock()
             .await
             .as_ref()
             .filter(|server| !server.task.is_finished())
-            .map(|server| loopback_url(server.dual));
+            .map(|server| server.origin.clone());
         if own.is_some() {
             own
         } else {
@@ -540,17 +627,18 @@ pub async fn signaling_status(
     state: State<'_, Signaling>,
 ) -> Result<Value, String> {
     super::require_main(&window)?;
-    let dual = state
-        .0
-        .lock()
-        .await
-        .as_ref()
-        .filter(|server| !server.task.is_finished())
-        .map(|server| server.dual);
+    let server = state.0.lock().await;
+    let running = server.as_ref().filter(|server| !server.task.is_finished());
     Ok(status(
-        if dual.is_some() { "running" } else { "stopped" },
-        dual.unwrap_or(false),
-        loopback_url(dual.unwrap_or(false)),
+        if running.is_some() {
+            "running"
+        } else {
+            "stopped"
+        },
+        running.is_some_and(|server| server.dual),
+        running
+            .map(|server| server.origin.clone())
+            .unwrap_or_else(|| loopback_url(false)),
         None,
     ))
 }
@@ -580,17 +668,30 @@ pub async fn set_signaling(
         return Ok(status("stopped", false, local, None));
     }
     if let Some(server) = server.as_ref().filter(|server| !server.task.is_finished()) {
-        return Ok(status(
-            "running",
-            server.dual,
-            loopback_url(server.dual),
-            None,
-        ));
+        return Ok(status("running", server.dual, server.origin.clone(), None));
     }
     Ok(match listen() {
         Ok((listener, dual)) => {
-            *server = Some(spawn(listener, dual));
-            status("running", dual, loopback_url(dual), None)
+            let mut random = [0; 8];
+            getrandom::fill(&mut random).map_err(|error| error.to_string())?;
+            let instance = u64::from_le_bytes(random);
+            let mut started = spawn(listener, dual, instance);
+            if let Some(origin) = own_origin(dual, instance).await {
+                started.origin = origin.clone();
+                *server = Some(started);
+                status("running", dual, origin, None)
+            } else {
+                started.io.close().await;
+                started.task.abort();
+                status(
+                    "failed",
+                    dual,
+                    local,
+                    Some(format!(
+                        "无法连接本机 GameShare 信令服务，请检查端口 {PORT} 是否被占用。"
+                    )),
+                )
+            }
         }
         Err(error) if error.kind() == io::ErrorKind::AddrInUse => match existing_origin().await {
             Some(url) => status(

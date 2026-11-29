@@ -151,7 +151,7 @@ impl TunnelControl<'_> {
         let Some(path) = executable_path() else {
             return fail("未找到随包提供的 cloudflared.exe，请完整解压发布 ZIP。".into());
         };
-        let Some(origin) = signaling.loopback_origin().await else {
+        let Some(origin) = signaling.local_origin().await else {
             return fail("未找到本机 GameShare 信令服务，请先开启信令或创建房间。".into());
         };
         let status = self.manager.status.clone();
