@@ -6,6 +6,7 @@ import { ShareSession } from './session/ShareSession';
 import type { EmbeddedServerStatus, TunnelStatus } from './types/global';
 import { RoomAddressField } from './RoomAddressField';
 import { fmt, t } from './i18n';
+import { microphonePermission, prepareSelectedMediaIp, resetMicrophonePermission } from './media/uu-permission';
 
 const TAURI_SIGNALING_LABELS = {
   cloudflare: 'conn.signaling.cloudflareShort',
@@ -79,6 +80,23 @@ export function ConnectionPanel(props: Props) {
   const invitationError = joining ? parsed?.error : null;
   const shownError = invitationError ?? error ?? props.connectionError;
   const bareIpJoin = signaling === 'ip' && mediaPolicy === 'local-auto';
+  const [microphoneGranted, setMicrophoneGranted] = useState(false);
+  useEffect(() => {
+    if (!isTauri || !selectedIp) return;
+    let active = true;
+    let permission: PermissionStatus | null = null;
+    const update = () => setMicrophoneGranted(permission?.state === 'granted');
+    void microphonePermission().then(status => {
+      if (!active) return;
+      permission = status;
+      update();
+      permission?.addEventListener('change', update);
+    });
+    return () => {
+      active = false;
+      permission?.removeEventListener('change', update);
+    };
+  }, [isTauri, selectedIp]);
 
   async function connect() {
     if (locked) return;
@@ -99,6 +117,7 @@ export function ConnectionPanel(props: Props) {
       if (!create && !address.trim()) throw new Error('请粘贴朋友的完整邀请，或填写房主地址和房间码。');
       if (!create && !bareIpJoin && !roomCode.trim()) throw new Error('请填写房间码，或直接粘贴完整邀请。');
       let url = create ? DEFAULT_SIGNALING_URL : normalizeSignalingAddress(address);
+      if (selectedIp) await prepareSelectedMediaIp(props.mediaIp);
       if (create) {
         const api = window.gameShare?.server;
         if (!api) throw new Error('请在 GameShare 桌面窗口中创建房间。');
@@ -128,6 +147,19 @@ export function ConnectionPanel(props: Props) {
   if (props.joined) return null;
 
   const refresh = () => void window.gameShare?.server.getStatus().then(props.onServer).catch(err => setError(ShareSession.describeError(err)));
+  async function resetMicrophone() {
+    if (locked) return;
+    props.onBusy(true);
+    try {
+      await props.session.setMicEnabled(false);
+      await resetMicrophonePermission();
+      setMicrophoneGranted(false);
+    } catch (err) {
+      setError(ShareSession.describeError(err));
+    } finally {
+      props.onBusy(false);
+    }
+  }
   const mediaIpLabel = t(isTauri ? 'conn.localIpAddress' : 'conn.mediaIp');
   const mediaIpFields = (
     <>
@@ -139,6 +171,11 @@ export function ConnectionPanel(props: Props) {
       </label>
       <p id={`${formId}-media-hint`} className="hint">{t(isTauri ? 'conn.mediaIpVirtualLanHint' : 'conn.mediaIpHint')}</p>
       <button className="btn btn--tiny" type="button" disabled={locked} onClick={refresh}>{t(isTauri ? 'conn.refreshIpAddresses' : 'conn.refreshMediaIp')}</button>
+      {isTauri && microphoneGranted && (
+        <button className="btn btn--tiny" type="button" disabled={locked} onClick={() => void resetMicrophone()}>
+          {t('conn.resetMicrophonePermission')}
+        </button>
+      )}
     </>
   );
   const manualAddressFields = (

@@ -24,6 +24,7 @@ import { ShareViewer, type ShareViewerParticipant } from './ShareViewer';
 import { SpeakingMark } from './SpeakingPlayers';
 import { VoicePanel, useVoiceHotkey } from './VoicePanel';
 import { readVoicePreferences } from './voice-settings';
+import { prepareSelectedMediaIp } from './media/uu-permission';
 import { readNicknamePreference } from './nickname-preference';
 import { DEFAULT_CONNECTION_CONFIG, readConnectionConfig, saveConnectionConfig, type ConnectionConfig } from './connection-config';
 import { createInvitation, resolveInvitationConfig, parseInvitation } from './invitations';
@@ -681,6 +682,7 @@ export default function App() {
     if (selected) {
       const status = await window.gameShare?.server.getStatus();
       if (!selectedMediaIp || !status?.mediaAddresses.some(item => item.address === selectedMediaIp)) throw new Error('请先选择你自己电脑上有效的媒体 IP，再点击加入。');
+      await prepareSelectedMediaIp(selectedMediaIp);
     }
     session.configureMediaIp(selected ? selectedMediaIp : null);
     await session.connectAndWait(target, config.mediaPolicy !== 'internet-auto');

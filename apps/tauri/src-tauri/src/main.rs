@@ -4,6 +4,7 @@ mod process_audio;
 mod signaling;
 mod tunnel;
 mod voice;
+mod webview_permission;
 
 use serde_json::{json, Value};
 use tauri::{
@@ -12,7 +13,7 @@ use tauri::{
 };
 use windows_sys::Win32::UI::Shell::ShellExecuteW;
 
-fn local_page(url: &Url) -> bool {
+pub(crate) fn local_page(url: &Url) -> bool {
     url.scheme() == "http"
         && (matches!((url.host_str(), url.port()), (Some("tauri.localhost"), None))
             || (tauri::is_dev() && url.host_str() == Some("127.0.0.1") && url.port() == Some(1420)))
@@ -188,6 +189,7 @@ fn main() {
             control_window,
             is_maximized,
             app_info,
+            webview_permission::set_microphone_permission,
             signaling::set_signaling,
             signaling::signaling_status,
             tunnel::tunnel_status,
