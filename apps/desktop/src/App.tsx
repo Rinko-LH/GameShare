@@ -913,6 +913,7 @@ export default function App() {
   }, [pickerOpen, refreshSources]);
 
   const members: PeerInfo[] = room ? [room.self, ...room.peers] : [];
+  const compactRoomPanel = isTauri && sidePage === 'share';
   const remotePeers = useMemo(() => (room ? room.peers : []), [room]);
   const localVoice = micTransmitting ? session.mic.track : null;
   const voiceTracks = useMemo(() => {
@@ -1184,6 +1185,8 @@ export default function App() {
     return {
       id: peer.peerId,
       name: peer.nickname,
+      isHost: peer.isHost,
+      linkState: links[peer.peerId]?.state ?? 'new',
       sharing: Boolean(remoteSharing[peer.peerId]),
       speaking: speakingIds.has(peer.peerId),
       pictureHidden: shareReceptionPause !== null,
@@ -1194,12 +1197,13 @@ export default function App() {
       shareAudioVolume: appVol,
     };
   }) : [];
-  if (isTauri && room && localShareId) {
+  if (isTauri && room) {
     viewerParticipants.push({
-      id: localShareId,
+      id: room.self.peerId,
       name: room.self.nickname,
-      sharing: true,
-      speaking: speakingIds.has(localShareId),
+      isHost: room.self.isHost,
+      sharing,
+      speaking: speakingIds.has(room.self.peerId),
       local: true,
     });
   }
@@ -1475,6 +1479,14 @@ export default function App() {
     setLogCopyStatus(await writeClipboard(report) ? 'copied' : 'failed');
   };
 
+  const leaveRoomButton = (
+    <button type="button"
+      className={`btn btn--tiny room-panel__leave ${compactRoomPanel ? 'btn--danger' : 'btn--ghost'}`}
+      onClick={() => void run(() => session.leaveRoom())} disabled={busy}>
+      {t('room.leave')}
+    </button>
+  );
+
   return (
     <div className={`app${isTauri ? ' app--tauri' : ''}${isFloat ? ' app--tiles' : ''}`}>
       {/*
@@ -1697,12 +1709,15 @@ export default function App() {
             <div className="room-panel__header">
               <h2 id="active-room-title">{t('room.title')} <span className="roomcode__value">{room.roomCode}</span></h2>
               <span className="hint room-panel__online" role="status">{connected ? fmt('sidebar.roomSummary', { n: members.length }) : t('status.host.disconnected')}</span>
-              <button type="button" className="btn btn--tiny" onClick={() => void copyInvite()} disabled={!validInviteAddress || !connected} title={t('room.copyInviteTitle')}>
-                {t(inviteCopyStatus === 'copied' ? 'room.copied' : inviteCopyStatus === 'failed' ? 'room.copyFailed' : 'room.copyInvite')}
-              </button>
+              <div className="room-panel__actions">
+                <button type="button" className="btn btn--tiny" onClick={() => void copyInvite()} disabled={!validInviteAddress || !connected} title={t('room.copyInviteTitle')}>
+                  {t(inviteCopyStatus === 'copied' ? 'room.copied' : inviteCopyStatus === 'failed' ? 'room.copyFailed' : 'room.copyInvite')}
+                </button>
+                {compactRoomPanel && leaveRoomButton}
+              </div>
             </div>
 
-            {room.self.isHost && validInviteAddress && <div className="room-signaling" role="group" aria-label={t('room.signalingAddress')}>
+            {!compactRoomPanel && room.self.isHost && validInviteAddress && <div className="room-signaling" role="group" aria-label={t('room.signalingAddress')}>
               <div className="room-signaling__heading">
                 <span className="hint">{t('room.signalingAddress')}</span>
                 <a data-check-signaling-address href={new URL('/health', validInviteAddress).href} target="_blank" rel="noreferrer">
@@ -1725,7 +1740,7 @@ export default function App() {
               </div>
             </div>}
 
-            <div className="room-panel__members">
+            {!compactRoomPanel && <div className="room-panel__members">
               <ul className="members">
                 {members.map((peer) => {
                   const isSelf = peer.peerId === room.self.peerId;
@@ -1750,16 +1765,9 @@ export default function App() {
                   );
                 })}
               </ul>
-              <button
-                type="button"
-                className="btn btn--ghost btn--tiny"
-                onClick={() => void run(() => session.leaveRoom())}
-                disabled={busy}
-              >
-                {t('room.leave')}
-              </button>
-            </div>
-            {roomConnectionError && <p className="hint hint--warn" role="alert">{roomConnectionError}</p>}
+              {leaveRoomButton}
+            </div>}
+            {!compactRoomPanel && roomConnectionError && <p className="hint hint--warn" role="alert">{roomConnectionError}</p>}
           </section>}
 
           <div id="sidebar-page-share" className="sidebar-page" role="tabpanel" aria-labelledby="sidebar-tab-share" hidden={sidePage !== 'share'}>
@@ -2196,7 +2204,12 @@ function VideoTile({
       setHasFrames(false);
     }
     if (playbackStream) void video.play().catch(() => undefined);
-  }, [playbackStream]);
+    if (self) {
+      return () => {
+        video.srcObject = null;
+      };
+    }
+  }, [playbackStream, self]);
 
   /**
    * 两条角色音轨的播放**不在这个组件里** —— 见文件末尾的 `RemoteAudioOutlet`。

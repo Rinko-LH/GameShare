@@ -76,6 +76,9 @@ const ZH = {
   'view.showPictureAndAudio': '恢复接收画面和共享声音',
   'view.pictureHidden': '已暂停接收画面',
   'view.pictureAndAudioPaused': '已暂停接收画面和共享声音',
+  'view.hideLocalPreview': '关闭本地预览',
+  'view.showLocalPreview': '开启本地预览',
+  'view.localPreviewHidden': '本地预览已关闭，画面仍在共享',
   'view.resumeIncomingShareAudio': '仅恢复接收共享声音',
   'view.pauseIncomingShareAudio': '暂停接收共享声音',
   'view.muteVoice': '静音语音',
@@ -189,7 +192,6 @@ const ZH = {
   'conn.chooseInviteAddress': '请选择朋友能访问的地址',
   'conn.noInviteAddress': '没有可用地址，请连接网络后刷新。',
   'conn.inviteAddressPlaceholder': 'https://你的域名 或 http://公网IP:外网端口',
-  'conn.checkInviteAddress': '检查房间地址',
 
   /* 房间 */
   'room.title': '房间',
@@ -242,7 +244,6 @@ const ZH = {
 
   /* 共享面板 */
   'share.title': '共享画面',
-  'share.localPreview': '本地预览',
   'share.videoLabel': '画面',
   'share.audioLabel': '声音',
   'share.now': '正在共享：',
@@ -444,6 +445,9 @@ const EN: Dict = {
   'view.showPictureAndAudio': 'Resume incoming picture and share audio',
   'view.pictureHidden': 'Incoming picture paused',
   'view.pictureAndAudioPaused': 'Incoming picture and share audio paused',
+  'view.hideLocalPreview': 'Turn off local preview',
+  'view.showLocalPreview': 'Turn on local preview',
+  'view.localPreviewHidden': 'Local preview is off. Screen sharing continues.',
   'view.resumeIncomingShareAudio': 'Resume incoming share audio only',
   'view.pauseIncomingShareAudio': 'Pause incoming share audio',
   'view.muteVoice': 'Mute voice',
@@ -553,7 +557,6 @@ const EN: Dict = {
   'conn.chooseInviteAddress': 'Select an address your friends can reach',
   'conn.noInviteAddress': 'No addresses available. Connect to a network and refresh.',
   'conn.inviteAddressPlaceholder': 'https://your-domain or http://public-IP:port',
-  'conn.checkInviteAddress': 'Check room address',
 
   'room.title': 'Room',
   'room.create': 'Create room',
@@ -601,7 +604,6 @@ const EN: Dict = {
   'mic.hint': 'Off by default. On: occupies the recording device. Off: releases it for real.',
 
   'share.title': 'Share screen',
-  'share.localPreview': 'Local preview',
   'share.videoLabel': 'Video',
   'share.audioLabel': 'Audio',
   'share.now': 'Sharing: ',

@@ -311,6 +311,11 @@ try {
     assert.deepEqual(await hostEval('[...new Set(window.__tunnelStates)]'), ['starting', 'running']);
     console.log('PASS: Cloudflare Quick Tunnel ready, verified health');
   }
+  await click(hostEval, '#sidebar-tab-share');
+  await until(() => hostEval(`['.roomcode__value', '.room-panel__online', '.room-panel__header button', '.room-panel__leave']
+    .every(selector => document.querySelector(selector)?.getClientRects().length)`), 'compact room summary and actions stay visible on the sharing tab');
+  assert.equal(await hostEval('document.querySelector(".room-panel .members, .room-signaling")'), null);
+  assert.equal(await hostEval('document.querySelector(".share-viewer__roster .tag--host")?.textContent'), '房主');
   await until(async () => {
     try { await clickText(hostEval, '复制邀请'); } catch { return false; }
     return hostEval('!!window.__copiedInvite');
@@ -323,13 +328,12 @@ try {
   assert.equal(decoded.room, room);
   assert.equal(decoded.signaling, useCloudflare ? 'cloudflare' : 'ip');
   assert.equal(decoded.mediaPolicy, 'internet-auto');
+  await screenshot(hostEval, 'room-on-sharing-tab');
+  await click(hostEval, '#sidebar-tab-room');
+  await until(() => hostEval('document.querySelector(".room-panel .members")?.getClientRects().length'), 'the room connection tab retains its member list');
   assert.equal(await hostEval('document.querySelector("[data-check-signaling-address]").href'), new URL('/health', address).href);
   await click(hostEval, '[data-copy-signaling-address]');
   await until(() => hostEval(`window.__copiedInvite === ${JSON.stringify(address)}`), 'copy the signaling address without the room code');
-  await click(hostEval, '#sidebar-tab-share');
-  await until(() => hostEval(`['.roomcode__value', '[data-check-signaling-address]', '[data-copy-signaling-address]', '.room-panel .members', '.room-panel__members button'].every(selector => document.querySelector(selector)?.getClientRects().length)`), 'room information and actions stay visible on the sharing tab');
-  await screenshot(hostEval, 'room-on-sharing-tab');
-  await click(hostEval, '#sidebar-tab-room');
   const guests = [];
   let firstPeerId;
   let secondPeerId;
@@ -353,8 +357,12 @@ try {
       await guest.evaluate('document.querySelector(".connection-submit").click()');
     }
     await until(() => guest.evaluate(`document.querySelector('.roomcode__value')?.textContent.trim() === ${JSON.stringify(room)}`), `guest ${i} joined room`);
-    if (!legacy) assert.equal(await guest.evaluate('Boolean(document.querySelector("[data-copy-signaling-address]"))'), false);
-    if (!legacy) assert.equal(await guest.evaluate('localStorage.getItem("gs.connectionConfig")'), savedConfig);
+    if (!legacy) {
+      assert.equal(await guest.evaluate('Boolean(document.querySelector("[data-copy-signaling-address]"))'), false);
+      assert.equal(await guest.evaluate('localStorage.getItem("gs.connectionConfig")'), savedConfig);
+      await until(() => guest.evaluate(`Boolean(document.querySelector('.share-viewer__roster .tag--host')?.closest('[data-viewer-peer]')
+        ?.querySelector('.tag--link-connected'))`), 'the viewer member label shows the host and their connection state');
+    }
     if (i === 2) {
       secondPeerId = await until(() => peerNamed(hostEval, 'Guest 2'), 'voice-only member has local audio controls');
       const secondPeer = peerSelector(secondPeerId);
@@ -366,7 +374,7 @@ try {
       assert.equal(await peerSpeaking(hostEval, secondPeer), false, 'An open but quiet microphone does not show a speaker');
       await setMicGain(guest.evaluate, 0.075);
       await until(() => peerSpeaking(hostEval, secondPeer), 'a voice-only member is identified in the roster');
-      await until(() => peerSpeaking(guest.evaluate, '.member__name:has(.member__self)'), 'the sender’s room entry identifies their speaking status');
+      await until(() => peerSpeaking(guest.evaluate, secondPeer), 'the sender’s viewer label identifies their speaking status');
       await click(hostEval, `${secondPeer} ${control('voice')}`);
       await until(() => audioMuted(hostEval, secondPeerId, 'voice'), 'voice-only member can be locally muted');
       assert.equal(await peerSpeaking(hostEval, secondPeer), true, 'Local playback mute preserves incoming activity');
@@ -470,6 +478,8 @@ try {
       console.log('PASS: the sharing area shows a muted local preview without a separate button');
       firstPeerId = await until(() => peerNamed(hostEval, 'Guest 1'), 'first shared video appears in viewer');
       await until(async () => await selectedPeer(hostEval) === firstPeerId, 'first share is focused by default');
+      await until(() => hostEval(`Boolean(${query(`${peerSelector(firstPeerId)} .share-viewer__card-chrome .tag--link-connected`)})`),
+        'the shared picture header displays the sender’s connection state');
       assert.equal(await hostEval(`${query(viewer)}.dataset.layout`), 'focus');
     }
     if (i === 2) {

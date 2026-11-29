@@ -1,8 +1,9 @@
-import { useLayoutEffect, useRef, type ReactNode } from 'react';
+import { useLayoutEffect, useRef, useState, type ReactNode } from 'react';
 import { fmt, useI18n } from './i18n';
 import { HoverVolume, type VolumeChannel } from './HoverVolume';
 import { SpeakingMark } from './SpeakingPlayers';
 import { ViewerIcon } from './ViewerIcon';
+import type { LinkState } from './rtc/types';
 import './share-viewer.css';
 
 type Layout = 'focus' | 'grid';
@@ -11,6 +12,8 @@ type TileVariant = 'main' | 'thumb' | 'grid';
 export interface ShareViewerParticipant {
   id: string;
   name: string;
+  isHost: boolean;
+  linkState?: LinkState;
   sharing: boolean;
   speaking: boolean;
   local?: boolean;
@@ -52,11 +55,12 @@ export function ShareViewer({
   onToggleVoice, onToggleShareAudio, onTogglePicture, onVolumeChange, renderMedia,
 }: ShareViewerProps) {
   const t = useI18n();
+  const [localPreviewHidden, setLocalPreviewHidden] = useState(false);
   const mainCard = useRef<HTMLElement>(null);
   const focusMainCard = useRef(false);
   const screens = participants.filter((peer) => peer.sharing);
   const main = screens.find((peer) => peer.id === focusedPeerId) ?? screens[0];
-  const roster = participants.filter((peer) => !peer.local && (floating || !peer.sharing));
+  const roster = participants.filter((peer) => floating || !peer.sharing);
   const opacityPercent = opacity ? Math.round(opacity.value * 100) : 100;
 
   useLayoutEffect(() => {
@@ -75,12 +79,33 @@ export function ShareViewer({
     />
   );
 
+  const memberName = (peer: ShareViewerParticipant) => peer.local ? peer.name + t('room.memberSelf') : peer.name;
+
+  const memberLabel = (peer: ShareViewerParticipant, name: string) => (
+    <div className="share-viewer__identity">
+      <span className="share-viewer__name" title={name}>
+        <SpeakingMark active={peer.speaking} />{name}
+      </span>
+      {(peer.isHost || peer.linkState || (peer.local && peer.sharing)) && (
+        <span className="share-viewer__member-tags">
+          {peer.isHost && <span className="tag tag--host">{t('room.tagHost')}</span>}
+          {peer.local && peer.sharing && <span className="tag tag--live">{t('room.tagSharing')}</span>}
+          {peer.linkState && (
+            <span className={`tag tag--link tag--link-${peer.linkState}`}>
+              {t(`state.link.${peer.linkState}`)}
+            </span>
+          )}
+        </span>
+      )}
+    </div>
+  );
+
   const screenTile = (peer: ShareViewerParticipant, variant: TileVariant) => {
     const focused = variant === 'main';
     const focusLabel = t('tile.enlarge');
-    const name = peer.local ? peer.name + t('room.memberSelf') : peer.name;
-    const previewLabel = peer.local ? t('share.localPreview') : '';
-    const title = previewLabel ? `${name} ${previewLabel}` : name;
+    const name = memberName(peer);
+    const pictureHidden = peer.local ? localPreviewHidden : peer.pictureHidden;
+    const previewAction = t(localPreviewHidden ? 'view.showLocalPreview' : 'view.hideLocalPreview');
     return (
       <article
         className="share-viewer__card"
@@ -91,27 +116,31 @@ export function ShareViewer({
         data-local-preview={peer.local || undefined}
         data-focused={focused}
         data-speaking={peer.speaking}
-        aria-label={title}
+        aria-label={name}
       >
         <div className="share-viewer__card-chrome">
-          <span className="share-viewer__name" title={title}>
-            <SpeakingMark active={peer.speaking} />{name}
-            {previewLabel && <> <span className="share-viewer__preview-label">{previewLabel}</span></>}
-          </span>
-          {!peer.local && <div className="share-viewer__card-actions">
-            {audioControls(peer)}
-          </div>}
+          {memberLabel(peer, name)}
+          <div className="share-viewer__card-actions">
+            {peer.local ? (
+              <button type="button" className="share-viewer__button share-viewer__icon-button"
+                data-viewer-action="toggle-local-preview" aria-label={previewAction} title={previewAction}
+                onClick={() => setLocalPreviewHidden((hidden) => !hidden)}>
+                <ViewerIcon name="picture" off={localPreviewHidden} />
+              </button>
+            ) : audioControls(peer)}
+          </div>
         </div>
         <div className="share-viewer__picture">
-          {peer.pictureHidden ? (
-            <div className="share-viewer__placeholder" data-viewer-picture-hidden>
+          {pictureHidden ? (
+            <div className="share-viewer__placeholder" data-viewer-picture-hidden={peer.local ? undefined : true}>
               <ViewerIcon name="picture" off />
-              <span>{t(peer.shareAudioPaused ? 'view.pictureAndAudioPaused' : 'view.pictureHidden')}</span>
+              <span>{t(peer.local ? 'view.localPreviewHidden'
+                : peer.shareAudioPaused ? 'view.pictureAndAudioPaused' : 'view.pictureHidden')}</span>
             </div>
           ) : renderMedia(peer, variant)}
           {!focused && (
             <button type="button" className="share-viewer__picture-trigger" data-viewer-action="focus"
-              aria-label={`${focusLabel} · ${title}`}
+              aria-label={`${focusLabel} · ${name}`}
               onClick={(event) => {
                 focusMainCard.current = event.detail === 0;
                 onFocus(peer.id);
@@ -196,10 +225,8 @@ export function ShareViewer({
           <ul>
             {roster.map((peer) => (
               <li key={peer.id} data-viewer-peer={peer.id} data-speaking={peer.speaking}>
-                <span className="share-viewer__name" title={peer.name}>
-                  <SpeakingMark active={peer.speaking} />{peer.name}
-                </span>
-                {audioControls(peer)}
+                {memberLabel(peer, memberName(peer))}
+                {!peer.local && audioControls(peer)}
               </li>
             ))}
           </ul>
