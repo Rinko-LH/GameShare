@@ -55,8 +55,11 @@ export async function startApplicationAudio(source: number | string): Promise<Ap
       outputChannelCount: [2],
     });
     player.port.onmessage = () => {
-      void native<ArrayBuffer>('read_application_audio', { captureId }).then(pcm => {
-        if (!stopped) player?.port.postMessage(pcm, [pcm]);
+      void native<ArrayBuffer | number[]>('read_application_audio', { captureId }).then(pcm => {
+        if (stopped) return;
+        // Tauri's postMessage fallback returns raw IPC responses as arrays of bytes.
+        const buffer = pcm instanceof ArrayBuffer ? pcm : Uint8Array.from(pcm).buffer;
+        player?.port.postMessage(buffer, [buffer]);
       }).catch(stop);
     };
     player.addEventListener('processorerror', stop, { once: true });
