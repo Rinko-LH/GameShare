@@ -488,9 +488,8 @@ try {
   await click(hostEval, control('layout-grid'));
   assert.equal(await hostEval(`${query(viewer)}.dataset.layout`), 'grid');
   await until(async () => await decodedShares(hostEval) === 3, 'grid displays all live shares');
-  assert.equal(await viewerStatsCount(), 0, 'Stream stats are hidden by default');
-  await click(hostEval, statsControl);
-  await until(async () => await viewerStatsCount() === 3, 'one switch shows stats for every grid tile');
+  assert.equal(await hostEval(`${query(statsControl)}.getAttribute('aria-pressed')`), 'true');
+  assert.equal(await viewerStatsCount(), 3, 'Stream stats are visible by default on every grid tile');
   await screenshot(hostEval, 'viewer-grid');
   await clickScreenPoint(hostEval, `${secondPeer} .share-viewer__picture ${control('focus')}`);
   assert.equal(await hostEval(`${query(viewer)}.dataset.layout`), 'focus');
@@ -569,7 +568,7 @@ try {
     ${query('.share-viewer__toolbar')}.getClientRects().length > 0`), 'Escape restores the normal window and toolbar');
   assert.equal(await selectedPeer(hostEval), secondPeerId, 'Fullscreen round trip must preserve selection');
   await click(hostEval, statsControl);
-  await until(async () => await viewerStatsCount() === 0, 'the stats switch hides the footer again');
+  await until(async () => await viewerStatsCount() === 0, 'the stats switch hides the footer');
   console.log('PASS: layouts, fullscreen, local mutes, and incoming share RTP pause with voice retained');
 
   const floatWindows = async () => (await host.list()).filter((entry) => entry.url.includes('floatTile='));

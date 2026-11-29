@@ -324,7 +324,7 @@ export default function App() {
   /** 被放大到主画面的那一路；null 表示网格布局 */
   const [focusedPeerId, setFocusedPeerId] = useState<string | null>(null);
   const [viewerLayout, setViewerLayout] = useState<'focus' | 'grid'>('focus');
-  const [showViewerStats, setShowViewerStats] = useState(false);
+  const [showViewerStats, setShowViewerStats] = useState(true);
   const [viewerFocus, setViewerFocus] = useState<string | null>(null);
 
   const {
@@ -353,7 +353,7 @@ export default function App() {
   useEffect(() => {
     if (!isTauri || inRoom) return;
     setViewerLayout('focus');
-    setShowViewerStats(false);
+    setShowViewerStats(true);
     setViewerFocus(null);
     setPeerAudio({});
     setViewError(null);
