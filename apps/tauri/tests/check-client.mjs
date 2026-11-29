@@ -121,8 +121,8 @@ const clickText = (evaluate, text) => evaluate(`[...document.querySelectorAll('b
   button.textContent.trim() === ${JSON.stringify(text)} && button.getClientRects().length).click()`);
 
 const viewer = '[data-share-viewer]';
-const previewToggle = '[data-local-preview-toggle]';
-const previewVideo = '#local-share-preview[open] video';
+const previewCard = '[data-local-preview]';
+const previewVideo = `${previewCard} video`;
 const control = (action) => `[data-viewer-action="${action}"]`;
 const peerSelector = (peerId) => `[data-viewer-peer="${peerId}"]`;
 const query = (selector) => `document.querySelector(${JSON.stringify(selector)})`;
@@ -446,33 +446,29 @@ try {
       console.log('PASS: quality controls update live scaling and bitrate while keeping frame rate');
     }
     if (i === 1) {
-      assert.equal(await guest.evaluate(`document.querySelectorAll('${viewer} video, #local-share-preview video').length`), 0,
-        'A local share stays out of the remote viewer and the closed preview');
-      await clickScreenPoint(guest.evaluate, previewToggle);
-      await until(() => guest.evaluate(`${query(previewVideo)}?.videoWidth > 0`), 'standalone local preview displays live video');
+      await until(() => guest.evaluate(`${query(previewVideo)}?.videoWidth > 0`), 'local preview displays live video automatically');
       assert.equal(await guest.evaluate(`${query(previewVideo)}.muted`), true);
+      assert.equal(await guest.evaluate(`Boolean(${query('[data-local-preview-toggle], #local-share-preview')})`), false);
       if (useRealCapture) {
         assert.equal(await guest.evaluate(`${query(previewVideo)}.srcObject.getVideoTracks()[0].getSettings().displaySurface`), 'window');
         console.log('PASS: selected Windows test window captured by the real WebView2 API');
       }
       if (useRealCapture) await screenshot(guest.evaluate, 'local-window-capture');
-      await pressKey(guest.evaluate, 'Escape', 27);
-      await until(() => guest.evaluate(`!${query('#local-share-preview video')} && document.activeElement === ${query(previewToggle)}`),
-        'Escape closes preview, removes video and returns focus to its entry');
-      console.log('PASS: local preview opens separately and returns focus without stopping sharing');
+      console.log('PASS: the sharing area shows a muted local preview without a separate button');
       firstPeerId = await until(() => peerNamed(hostEval, 'Guest 1'), 'first shared video appears in viewer');
       await until(async () => await selectedPeer(hostEval) === firstPeerId, 'first share is focused by default');
       assert.equal(await hostEval(`${query(viewer)}.dataset.layout`), 'focus');
     }
     if (i === 2) {
-      await until(async () => await decodedShares(guest.evaluate) === 1, 'only the other shared screen is visible while sharing');
+      await until(async () => await decodedShares(guest.evaluate) === 2, 'local and remote screens are both visible while sharing');
       assert.equal(await selectedPeer(guest.evaluate), firstPeerId);
-      await clickScreenPoint(guest.evaluate, previewToggle);
-      await until(() => guest.evaluate(`${query(previewVideo)}?.videoWidth > 0`), 'local preview is available alongside a remote share');
       await screenshot(guest.evaluate, 'local-preview');
-      await click(guest.evaluate, '#local-share-preview button[type="submit"]');
-      await until(() => guest.evaluate(`!${query(previewVideo)}`), 'close button dismisses local preview');
-      assert.equal(await selectedPeer(guest.evaluate), firstPeerId, 'Local preview must preserve the selected remote view');
+      await click(guest.evaluate, `${previewCard} ${control('focus')}`);
+      await until(() => guest.evaluate(`${query(previewCard)}?.dataset.focused === 'true'`), 'local preview can be brought into focus');
+      await click(guest.evaluate, `${peerSelector(firstPeerId)} ${control('focus')}`);
+      assert.equal(await selectedPeer(guest.evaluate), firstPeerId);
+      await click(guest.evaluate, control('layout-grid'));
+      await until(() => guest.evaluate(`${query(`.share-viewer__grid ${previewVideo}`)}?.videoWidth > 0`), 'local preview remains visible in grid layout');
     }
   }
   console.log('PASS: Rust server, room creation, GS3 invitation and three remote senders');
@@ -694,11 +690,9 @@ try {
   const fps = end.map((tile, index) => (tile.frames - start[index].frames) * 1000 / period);
   assert.ok(fps.every((rate) => rate >= 15), JSON.stringify(fps));
   console.log('PASS: native float windows, peer identity, mute and continued playback while minimized', fps);
-  await click(guests[0].evaluate, previewToggle);
-  await until(() => guests[0].evaluate(`${query(previewVideo)}?.videoWidth > 0`), 'local preview opened before capture ends');
+  await until(() => guests[0].evaluate(`${query(previewVideo)}?.videoWidth > 0`), 'local preview is visible before capture ends');
   await clickText(guests[0].evaluate, '停止共享');
-  await until(() => guests[0].evaluate(`!${query('#local-share-preview[open]')} && !${query(previewToggle)}`),
-    'ending the share closes the preview and removes its entry');
+  await until(() => guests[0].evaluate(`!${query(previewCard)}`), 'ending the share removes the local preview card');
   await until(async () => (await host.list()).filter((entry) => entry.url.includes('floatTile=')).length === 2, 'stopping share removed only the matching float window');
   const liveFloats = await Promise.all((await floatWindows()).map(attach));
   const floatNames = (await Promise.all(liveFloats.map(sample))).map((tile) => tile.name);

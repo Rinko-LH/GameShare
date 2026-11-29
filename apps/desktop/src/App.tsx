@@ -217,8 +217,6 @@ export default function App() {
   }, [exitStageFullscreen, isTauri, session, stageFullscreen]);
 
   const logDialog = useRef<HTMLDialogElement>(null);
-  const localPreviewDialog = useRef<HTMLDialogElement>(null);
-  const [localPreviewOpen, setLocalPreviewOpen] = useState(false);
   const [logCopyStatus, setLogCopyStatus] = useState<'copying' | 'copied' | 'failed'>();
   const [sidePage, setSidePage] = useState<'room' | 'share'>('room');
   const bodyRef = useRef<HTMLElement>(null);
@@ -344,9 +342,6 @@ export default function App() {
   } = state;
   const connected = connection.state === 'connected';
   const inRoom = room !== null;
-  useEffect(() => {
-    if (!sharing || !inRoom) localPreviewDialog.current?.close();
-  }, [inRoom, sharing]);
   useEffect(() => {
     setSidePage(inRoom ? 'share' : 'room');
   }, [inRoom]);
@@ -961,7 +956,9 @@ export default function App() {
   }, []);
 
   const firstRemoteShare = remotePeers.find((peer) => remoteSharing[peer.peerId])?.peerId ?? null;
-  const activeViewerFocus = viewerFocus && remoteSharing[viewerFocus] && remotePeers.some((peer) => peer.peerId === viewerFocus)
+  const localShareId = sharing ? room?.self.peerId : undefined;
+  const activeViewerFocus = viewerFocus && (viewerFocus === localShareId ||
+    (remoteSharing[viewerFocus] && remotePeers.some((peer) => peer.peerId === viewerFocus)))
     ? viewerFocus
     : firstRemoteShare;
 
@@ -1114,6 +1111,7 @@ export default function App() {
       hasAudio={hasAudio}
       variant={variant}
       viewer={viewer}
+      showStats={!viewer || showViewerStats}
     />
   );
 
@@ -1164,6 +1162,15 @@ export default function App() {
       shareAudioVolume: appVol,
     };
   }) : [];
+  if (isTauri && localShareId) {
+    viewerParticipants.push({
+      id: localShareId,
+      name: t('share.localPreview'),
+      sharing: true,
+      speaking: false,
+      local: true,
+    });
+  }
 
   /**
    * 浮窗模式下只摆**正在共享**的那几路。
@@ -1578,24 +1585,6 @@ export default function App() {
         </div>
       </header>
 
-      {isTauri && (
-        <dialog id="local-share-preview" ref={localPreviewDialog} className="local-preview" aria-labelledby="local-preview-title"
-          onClose={(event) => { if (!event.currentTarget.open) setLocalPreviewOpen(false); }}>
-          <div className="local-preview__header">
-            <div className="local-preview__source">
-              <h2 id="local-preview-title">{t('share.localPreview')}</h2>
-              <p title={captureLabel ?? undefined}>{captureLabel ?? t('share.unknownSource')}</p>
-            </div>
-            <form method="dialog">
-              <button type="submit" className="btn">{t('win.close')}</button>
-            </form>
-          </div>
-          {localPreviewOpen && sharing && inRoom && (
-            <div className="local-preview__media">{renderSelfTile('thumb', true)}</div>
-          )}
-        </dialog>
-      )}
-
       <dialog ref={logDialog} className="log-dialog" aria-labelledby="log-dialog-title">
         <div className="log-dialog__header">
           <h2 id="log-dialog-title">{t('log.title')}</h2>
@@ -1744,19 +1733,7 @@ export default function App() {
 
             {sharing ? (
               <>
-                {isTauri ? (
-                  <div className="share-source__current">
-                    {currentShareSummary}
-                    <button type="button" className="btn btn--ghost" data-local-preview-toggle
-                      aria-haspopup="dialog" aria-controls="local-share-preview"
-                      onClick={() => {
-                        localPreviewDialog.current?.showModal();
-                        setLocalPreviewOpen(true);
-                      }}>
-                      {t('share.localPreview')}
-                    </button>
-                  </div>
-                ) : currentShareSummary}
+                {currentShareSummary}
 
                 {/* 音频采集失败 → 三选项显式处理，绝不静默降级也不自动换模式。
                     「继续无声」收起告警；换模式与停止走各自完整流程。 */}
@@ -1971,7 +1948,7 @@ export default function App() {
                 <div className="stage__empty">
                   <div className="stage__empty-art" aria-hidden="true" />
                   <h2>{t('stage.noRemoteShare')}</h2>
-                  <p>{t(sharing ? 'stage.localPreviewHint' : 'stage.noRemoteShareHint')}</p>
+                  <p>{t('stage.noRemoteShareHint')}</p>
                   {!stageFullscreen && (sideCollapsed || sidePage !== 'share') && (
                     <button type="button" className="btn" onClick={() => openSidebarPage('share')}>{t('stage.openShare')}</button>
                   )}
@@ -1993,6 +1970,7 @@ export default function App() {
                 setPeerAudioOf(peerId, { [key]: value });
               }}
               renderMedia={(participant, variant) => {
+                if (participant.local) return renderSelfTile(variant, true);
                 const peer = remotePeers.find(({ peerId }) => peerId === participant.id);
                 return peer ? renderRemoteTile(peer, variant, true) : null;
               }}

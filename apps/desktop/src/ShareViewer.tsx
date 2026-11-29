@@ -13,6 +13,7 @@ export interface ShareViewerParticipant {
   name: string;
   sharing: boolean;
   speaking: boolean;
+  local?: boolean;
   pictureHidden?: boolean;
   shareAudioPaused?: boolean;
   voiceMuted?: boolean;
@@ -55,7 +56,7 @@ export function ShareViewer({
   const focusMainCard = useRef(false);
   const screens = participants.filter((peer) => peer.sharing);
   const main = screens.find((peer) => peer.id === focusedPeerId) ?? screens[0];
-  const roster = participants.filter((peer) => floating || !peer.sharing);
+  const roster = participants.filter((peer) => !peer.local && (floating || !peer.sharing));
   const opacityPercent = opacity ? Math.round(opacity.value * 100) : 100;
 
   useLayoutEffect(() => {
@@ -84,6 +85,7 @@ export function ShareViewer({
         ref={focused ? mainCard : undefined}
         tabIndex={focused ? -1 : undefined}
         data-viewer-peer={peer.id}
+        data-local-preview={peer.local || undefined}
         data-focused={focused}
         data-speaking={peer.speaking}
         aria-label={peer.name}
@@ -92,9 +94,9 @@ export function ShareViewer({
           <span className="share-viewer__name" title={peer.name}>
             <SpeakingMark active={peer.speaking} />{peer.name}
           </span>
-          <div className="share-viewer__card-actions">
+          {!peer.local && <div className="share-viewer__card-actions">
             {audioControls(peer)}
-          </div>
+          </div>}
         </div>
         <div className="share-viewer__picture">
           {peer.pictureHidden ? (
@@ -158,7 +160,7 @@ export function ShareViewer({
         <div className="share-viewer__floating">
           <ViewerIcon name="floating" />
           <h2>{t('view.floatingActive')}</h2>
-          <p>{screens.length > 0 || floatingCount > 0 ? fmt('view.floatingCount', { n: floatingCount }) : t('view.floatingNoShares')}</p>
+          <p>{screens.some((peer) => !peer.local) || floatingCount > 0 ? fmt('view.floatingCount', { n: floatingCount }) : t('view.floatingNoShares')}</p>
           {opacity && (
             <label className="share-viewer__opacity">
               <span>{t('view.opacity')}</span>
