@@ -1,4 +1,5 @@
 import { normalizeVideoBitrateLimit } from '../video-bitrate';
+import { DEFAULT_SHARE_PRIORITY, type SharePriority } from '../share-priority';
 import { normalizeVideoResolution, qualityForResolution, type VideoResolution } from '../video-resolution';
 import { allowsMediaCandidate, normalizedIp, restrictMediaSdp } from './media-ip';
 import {
@@ -143,6 +144,7 @@ export interface PeerLinkOptions {
   iceServers: IceServerConfig[];
   videoBitrateLimit?: number | null;
   videoResolution?: VideoResolution;
+  sharePriority?: SharePriority;
   selectedMediaIp?: string | null;
   /**
    * 采集源的实际编码高度。
@@ -282,6 +284,7 @@ export class PeerLink {
   #userFps: number | null = null;
   #videoBitrateLimit: number | null = null;
   #videoResolution: VideoResolution | null = null;
+  #sharePriority: SharePriority | undefined;
   #appliedSourceWidth: number | null = null;
   #appliedSourceHeight: number | null = null;
   #qualityUpdates: Promise<void> = Promise.resolve();
@@ -332,6 +335,7 @@ export class PeerLink {
   constructor(opts: PeerLinkOptions) {
     this.remotePeerId = opts.remotePeerId;
     this.#videoBitrateLimit = normalizeVideoBitrateLimit(opts.videoBitrateLimit);
+    this.#sharePriority = opts.sharePriority;
     if (opts.videoResolution !== undefined) {
       this.#videoResolution = normalizeVideoResolution(opts.videoResolution);
       this.#desiredQuality = qualityForResolution(this.#videoResolution);
@@ -996,7 +1000,7 @@ export class PeerLink {
   async #applyLocalTrack(role: TrackRole, track: MediaStreamTrack | null): Promise<void> {
     this.#localTracks[role] = track;
     if (role === 'video' && track) {
-      // 游戏画面优先保持运动流畅；带宽或性能不足时允许编码器降低分辨率。
+      // 标记游戏画面包含连续运动，资源不足时的取舍由发送端参数控制。
       try {
         track.contentHint = 'motion';
       } catch {
@@ -1256,6 +1260,12 @@ export class PeerLink {
     await this.#applyQuality();
   }
 
+  async setSharePriority(priority: SharePriority): Promise<void> {
+    if (this.#sharePriority === priority) return;
+    this.#sharePriority = priority;
+    await this.#applyQuality();
+  }
+
   // Serialize sender parameters so a stale asynchronous update cannot undo a newer limit.
   #applyQuality(): Promise<void> {
     const update = this.#qualityUpdates.then(() => this.#applyQualityNow());
@@ -1290,8 +1300,10 @@ export class PeerLink {
     ) : qualityScale;
     const maxFramerate = this.#viewerThumbnailLimit ? Math.min(qualityFramerate, VIEW_THUMBNAIL_LIMIT.maxFramerate) : qualityFramerate;
     const maxBitrate = this.#viewerThumbnailLimit ? Math.min(qualityBitrate, VIEW_THUMBNAIL_LIMIT.maxBitrate) : qualityBitrate;
+    const priority = this.#sharePriority ?? (this.#videoResolution === null ? undefined : DEFAULT_SHARE_PRIORITY);
+    const priorityLabel = priority === 'maintain-resolution' ? '画面优先' : '帧率优先';
     const qualityLabel = this.#viewerThumbnailLimit ? '观看者缩略图' :
-      this.#videoResolution === null ? profile.label : `${this.#videoResolution}p（上限，帧率优先）`;
+      this.#videoResolution === null ? profile.label : `${this.#videoResolution}p（上限）`;
 
     try {
       const params = sender.getParameters();
@@ -1302,15 +1314,14 @@ export class PeerLink {
       params.encodings[0].maxBitrate = maxBitrate;
       params.encodings[0].maxFramerate = maxFramerate;
       params.encodings[0].scaleResolutionDownBy = scaleDown;
-      // 所选分辨率限制发送尺寸，资源不足时优先保帧率，允许进一步降低实际尺寸。
-      if (this.#videoResolution !== null) params.degradationPreference = 'maintain-framerate';
+      if (priority !== undefined) params.degradationPreference = priority;
       await sender.setParameters(params);
 
       this.#appliedQuality = profile.level;
       this.#appliedSourceWidth = sourceWidth;
       this.#appliedSourceHeight = sourceHeight;
       this.#log(
-        `画质 ${this.remotePeerId} → ${qualityLabel}（scaleDown=${scaleDown.toFixed(3)}，` +
+        `画质 ${this.remotePeerId} → ${qualityLabel}${priority ? ` · ${priorityLabel}` : ''}（scaleDown=${scaleDown.toFixed(3)}，` +
           `base=${sourceHeight ?? 'unknown'}p，fps≤${maxFramerate}，cap=${Math.round(maxBitrate / 1000)}k）`,
       );
     } catch (err) {

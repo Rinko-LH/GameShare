@@ -74,6 +74,7 @@ export interface StartDisplayOptions {
    * 降级为**无声**画面并把原因记在 `audioError` 里。
    */
   audioMode?: AudioCaptureMode;
+  frameRate?: number;
 }
 
 export class CaptureError extends Error {
@@ -83,8 +84,11 @@ export class CaptureError extends Error {
   }
 }
 
+export class CaptureSelectionCancelled extends CaptureError {}
+
 export class CaptureManager {
   #stream: MediaStream | null = null;
+  #webViewDisplayTrack: MediaStreamTrack | null = null;
   #timer: ReturnType<typeof setInterval> | null = null;
   #canvas: HTMLCanvasElement | null = null;
   #sourceLabel: string | null = null;
@@ -105,7 +109,7 @@ export class CaptureManager {
    * 采集层永远不自作主张。
    */
   #audioFailure: AudioCaptureFailure | null = null;
-  #applicationAudio: ApplicationAudio | null = null;
+  #applicationAudio: (ApplicationAudio & { manuallySelected: boolean }) | null = null;
   #applicationAudioRequest = 0;
 
   get stream(): MediaStream | null {
@@ -121,11 +125,16 @@ export class CaptureManager {
     return this.#stream?.getAudioTracks()[0] ?? null;
   }
 
+  get audioApplication(): ApplicationAudio['application'] | null {
+    const application = this.#applicationAudio?.application;
+    return application ? { ...application, title: application.title || `PID ${application.pid}` } : null;
+  }
+
   async selectApplicationAudio(source: number | string, onEnded: () => void): Promise<ApplicationAudio> {
     const stream = this.#stream;
     if (!stream) throw new CaptureError('请先开始共享画面。');
     const request = ++this.#applicationAudioRequest;
-    const next = await startApplicationAudio(source);
+    const next = { ...await startApplicationAudio(source), manuallySelected: typeof source === 'number' };
     if (this.#stream !== stream || this.track?.readyState !== 'live' ||
         request !== this.#applicationAudioRequest || next.track.readyState !== 'live') {
       next.stop();
@@ -246,7 +255,7 @@ export class CaptureManager {
   /* ---------------- 真实捕获 ---------------- */
 
   async startDisplay(sourceId: string, options: StartDisplayOptions = {}): Promise<MediaStream> {
-    if (window.gameShare?.runtime === 'tauri') return this.#startWebViewDisplay();
+    if (window.gameShare?.runtime === 'tauri') return this.#startWebViewDisplay(options.frameRate ?? 30);
     const api = window.gameShare?.capture;
     if (!api) throw new CaptureError('当前不在 Electron 环境，无法采集屏幕');
 
@@ -323,16 +332,19 @@ export class CaptureManager {
     return stream;
   }
 
-  async #startWebViewDisplay(): Promise<MediaStream> {
+  async #startWebViewDisplay(frameRate: number): Promise<MediaStream> {
     let stream: MediaStream;
     try {
       // 调用必须发生在用户点击之后、任何异步 IPC 之前。WebView2 自己处理选源和授权。
       stream = await navigator.mediaDevices.getDisplayMedia({
-        video: { frameRate: 120 },
+        video: { frameRate: { max: frameRate } },
         // 普通选源只向 WebView2 请求画面，窗口声音由 GameShare 单独采集。
         audio: false,
       });
     } catch (error) {
+      if (error instanceof DOMException && error.name === 'NotAllowedError' && error.message === 'Permission denied by user') {
+        throw new CaptureSelectionCancelled(`获取画面失败：${error.message}`);
+      }
       throw new CaptureError(`获取画面失败：${error instanceof Error ? error.message : String(error)}`);
     }
     const track = stream.getVideoTracks()[0];
@@ -345,12 +357,30 @@ export class CaptureManager {
       audio.stop();
     }
 
-    this.stop();
-    this.#lastAudioMode = null;
+    const audio = this.#applicationAudio;
+    const keepAudio = audio?.manuallySelected && audio.track.readyState === 'live';
+    if (keepAudio) {
+      // 把手选音轨交给新画面，同时作废针对旧流尚未完成的选音请求。
+      this.#applicationAudioRequest++;
+      this.#stream?.removeTrack(audio.track);
+      this.#stopStream();
+      stream.addTrack(audio.track);
+    } else {
+      this.stop();
+    }
+    this.#lastAudioMode = keepAudio ? 'application' : null;
     this.#audioError = null;
     this.#audioFailure = null;
     this.#adopt(stream, track.label || '屏幕共享');
+    this.#webViewDisplayTrack = track;
     return stream;
+  }
+
+  async setDisplayFrameRate(frameRate: number): Promise<void> {
+    const track = this.#webViewDisplayTrack;
+    if (track?.readyState === 'live') {
+      await track.applyConstraints({ frameRate: { max: frameRate } });
+    }
   }
 
   /**
@@ -545,6 +575,11 @@ export class CaptureManager {
 
   stop(): void {
     this.stopApplicationAudio();
+    this.#stopStream();
+  }
+
+  #stopStream(): void {
+    this.#webViewDisplayTrack = null;
     if (this.#timer !== null) {
       clearInterval(this.#timer);
       this.#timer = null;

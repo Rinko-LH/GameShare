@@ -1,4 +1,5 @@
 import { normalizeVideoBitrateLimit } from '../video-bitrate';
+import type { SharePriority } from '../share-priority';
 import { normalizeVideoResolution, type VideoResolution } from '../video-resolution';
 import { TRACK_ROLES, type TrackRole } from '@game-share/protocol';
 import type { QualityLevel } from '@game-share/protocol';
@@ -32,6 +33,7 @@ export interface MeshManagerOptions {
   iceServers: IceServerConfig[];
   videoBitrateLimit?: number | null;
   videoResolution?: VideoResolution;
+  sharePriority?: SharePriority;
   selectedMediaIp?: string | null;
   selfPeerId: string;
   getSourceHeight?: () => number | null;
@@ -72,6 +74,7 @@ export class MeshManager {
   #userFps: number | null = null;
   #videoBitrateLimit: number | null = null;
   #videoResolution: VideoResolution | undefined;
+  #sharePriority: SharePriority | undefined;
   #unsubscribe: Array<() => void> = [];
   /**
    * 三条本地轨，按角色存。
@@ -87,6 +90,7 @@ export class MeshManager {
     this.#iceServers = opts.iceServers;
     this.#videoBitrateLimit = normalizeVideoBitrateLimit(opts.videoBitrateLimit);
     this.#videoResolution = opts.videoResolution === undefined ? undefined : normalizeVideoResolution(opts.videoResolution);
+    this.#sharePriority = opts.sharePriority;
     this.#selectedMediaIp = opts.selectedMediaIp ?? null;
     this.#selfPeerId = opts.selfPeerId;
     this.#getSourceHeight = opts.getSourceHeight ?? (() => null);
@@ -189,6 +193,7 @@ export class MeshManager {
       iceServers: this.#iceServers,
       videoBitrateLimit: this.#videoBitrateLimit,
       videoResolution: this.#videoResolution,
+      sharePriority: this.#sharePriority,
       selectedMediaIp: this.#selectedMediaIp,
       getSourceHeight: this.#getSourceHeight,
       getSourceWidth: this.#getSourceWidth,
@@ -269,6 +274,11 @@ export class MeshManager {
   setVideoResolution(height: VideoResolution): void {
     this.#videoResolution = normalizeVideoResolution(height);
     for (const link of this.#links.values()) void link.setVideoResolution(this.#videoResolution);
+  }
+
+  setSharePriority(priority: SharePriority): void {
+    this.#sharePriority = priority;
+    for (const link of this.#links.values()) void link.setSharePriority(priority);
   }
 
   getLink(peerId: string): PeerLink | undefined {

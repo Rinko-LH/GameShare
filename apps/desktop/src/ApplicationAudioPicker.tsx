@@ -1,4 +1,4 @@
-import { useId, useRef, useState } from 'react';
+import { useCallback, useEffect, useId, useRef, useState } from 'react';
 import { t } from './i18n';
 import { listAudioApplications, type AudioApplication } from './media/process-audio';
 
@@ -10,11 +10,34 @@ export function ApplicationAudioPicker({ active, muted, disabled, onSelect, onTo
   onToggleMute: () => void;
 }) {
   const listId = useId();
-  const trigger = useRef<HTMLButtonElement>(null);
-  const [open, setOpen] = useState(false);
+  const panel = useRef<HTMLDivElement | null>(null);
   const [applications, setApplications] = useState<AudioApplication[]>([]);
   const [pending, setPending] = useState<'loading' | 'switching' | null>(null);
   const [error, setError] = useState<'listError' | 'switchError' | null>(null);
+
+  const bindTrigger = useCallback((node: HTMLButtonElement | null) => {
+    node?.setAttribute('popovertarget', listId);
+  }, [listId]);
+
+  const bindPanel = useCallback((node: HTMLDivElement | null) => {
+    panel.current = node;
+    node?.setAttribute('popover', 'auto');
+  }, []);
+
+  const close = useCallback(() => panel.current?.hidePopover(), []);
+
+  useEffect(() => {
+    const dismissOnScroll = (event: Event) => {
+      if (event.target instanceof Node && panel.current?.contains(event.target)) return;
+      close();
+    };
+    window.addEventListener('scroll', dismissOnScroll, true);
+    window.addEventListener('resize', close);
+    return () => {
+      window.removeEventListener('scroll', dismissOnScroll, true);
+      window.removeEventListener('resize', close);
+    };
+  }, [close]);
 
   const refresh = async () => {
     if (disabled || pending) return;
@@ -27,11 +50,6 @@ export function ApplicationAudioPicker({ active, muted, disabled, onSelect, onTo
     } finally {
       setPending(null);
     }
-  };
-
-  const close = () => {
-    setOpen(false);
-    trigger.current?.focus();
   };
 
   const select = async (app: AudioApplication) => {
@@ -48,28 +66,40 @@ export function ApplicationAudioPicker({ active, muted, disabled, onSelect, onTo
     }
   };
 
-  return <div className="application-audio" onKeyDown={event => {
-    if (event.key !== 'Escape' || !open || pending === 'switching') return;
-    event.stopPropagation();
-    close();
+  return <div className="application-audio" onBlur={event => {
+    if (event.relatedTarget && !event.currentTarget.contains(event.relatedTarget)) close();
   }}>
-    {active && <p className="hint" role="status">{t('share.audioApplication.label')} · {active.title}</p>}
-    <div className="row">
-      <button ref={trigger} className="btn btn--tiny" type="button" disabled={disabled}
-        aria-expanded={open} aria-controls={open ? listId : undefined} aria-disabled={pending === 'switching'}
-        onClick={() => {
-          if (pending === 'switching') return;
-          if (open) {
-            close();
-          } else {
+    <div className="share-actions">
+      <button ref={bindTrigger} className="btn btn--ghost application-audio__trigger" type="button" disabled={disabled}
+        aria-controls={listId} aria-disabled={pending === 'switching'}
+        onClick={event => {
+          if (pending === 'switching') {
+            event.preventDefault();
+            return;
+          }
+          const popup = panel.current;
+          if (!popup || popup.matches(':popover-open')) return;
+
+          const rect = event.currentTarget.getBoundingClientRect();
+          const gap = 6;
+          const below = window.innerHeight - rect.bottom - gap;
+          const above = rect.top - gap;
+          const opensBelow = below >= 200 || below >= above;
+          const width = Math.min(Math.max(rect.width, 200), window.innerWidth - 2 * gap);
+          popup.style.width = `${width}px`;
+          popup.style.left = `${Math.max(gap, Math.min(rect.left, window.innerWidth - width - gap))}px`;
+          popup.style.top = opensBelow ? `${rect.bottom + gap}px` : '';
+          popup.style.bottom = opensBelow ? '' : `${window.innerHeight - rect.top + gap}px`;
+          popup.style.setProperty('--available-height', `${Math.max(0, (opensBelow ? below : above) - gap)}px`);
+
+          if (!pending) {
             setApplications([]);
-            setOpen(true);
             void refresh();
           }
         }}>
         {t(active ? 'share.audioApplication.change' : 'share.audioApplication.choose')}
       </button>
-      {active && <button className="btn btn--tiny btn--shrink application-audio__mute" type="button"
+      {active && <button className="btn btn--ghost application-audio__mute" type="button"
         aria-label={t('share.audioApplication.mute')} aria-pressed={muted}
         title={t(muted ? 'share.audioApplication.unmute' : 'share.audioApplication.mute')}
         disabled={disabled} onClick={onToggleMute}>
@@ -80,30 +110,32 @@ export function ApplicationAudioPicker({ active, muted, disabled, onSelect, onTo
         </svg>
       </button>}
     </div>
-    {open && <div id={listId} className="application-audio">
-      {pending && <p className="hint hint--dim" role="status">
-        {t(pending === 'loading' ? 'share.audioApplication.loading' : 'share.audioApplication.switching')}
-      </p>}
-      {applications.length > 0 && <ul className="application-audio__list" aria-label={t('share.audioApplication.label')}>
-        {applications.map(app => {
-          const current = app.pid === active?.pid;
-          return <li key={app.pid}>
-            <button type="button" className="btn btn--tiny application-audio__option"
-              aria-current={current ? 'true' : undefined} aria-disabled={current || !!pending}
-              disabled={disabled || current} onClick={() => void select(app)}>
-              {app.title}
-              {current && <span className="tag">{t('share.audioApplication.current')}</span>}
-            </button>
-          </li>;
-        })}
-      </ul>}
-      {error && <p className="hint hint--warn" role="alert">
-        {t(error === 'listError' ? 'share.audioApplication.listError' : 'share.audioApplication.switchError')}
-      </p>}
-      {!pending && !error && applications.length === 0 && <p className="hint hint--dim" role="status">
-        {t('share.audioApplication.empty')}
-      </p>}
-      <div className="row">
+    <div id={listId} ref={bindPanel} className="application-audio__panel">
+      <div className="application-audio__scroll">
+        {pending && <p className="hint hint--dim" role="status">
+          {t(pending === 'loading' ? 'share.audioApplication.loading' : 'share.audioApplication.switching')}
+        </p>}
+        {applications.length > 0 && <ul className="application-audio__list" aria-label={t('share.audioApplication.label')}>
+          {applications.map(app => {
+            const current = app.pid === active?.pid;
+            return <li key={app.pid}>
+              <button type="button" className="btn btn--tiny application-audio__option"
+                aria-current={current ? 'true' : undefined} aria-disabled={current || !!pending}
+                disabled={disabled || current} onClick={() => void select(app)}>
+                {app.title}
+                {current && <span className="tag">{t('share.audioApplication.current')}</span>}
+              </button>
+            </li>;
+          })}
+        </ul>}
+        {error && <p className="hint hint--warn" role="alert">
+          {t(error === 'listError' ? 'share.audioApplication.listError' : 'share.audioApplication.switchError')}
+        </p>}
+        {!pending && !error && applications.length === 0 && <p className="hint hint--dim" role="status">
+          {t('share.audioApplication.empty')}
+        </p>}
+      </div>
+      <div className="row application-audio__footer">
         <button className="btn btn--tiny btn--shrink" type="button" disabled={disabled}
           aria-disabled={!!pending} onClick={() => void refresh()}>
           {t('share.audioApplication.refresh')}
@@ -112,6 +144,6 @@ export function ApplicationAudioPicker({ active, muted, disabled, onSelect, onTo
           {t('mic.cancelKey')}
         </button>
       </div>
-    </div>}
+    </div>
   </div>;
 }

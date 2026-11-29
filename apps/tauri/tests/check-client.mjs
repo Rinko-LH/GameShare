@@ -222,6 +222,18 @@ try {
   assert.deepEqual(await hostEval('[...document.querySelectorAll("[data-video-quality-preset]")].map(node => node.textContent.trim())'), ['流畅', '标清', '高清']);
   assert.equal(await hostEval('document.querySelector("[data-video-quality-auto]").getAttribute("aria-pressed")'), 'true');
   assert.equal(await hostEval('document.querySelector("[data-video-quality]").dataset.videoQuality'), 'auto');
+  const fpsPriority = '.share-priority > button:first-child';
+  const picturePriority = '.share-priority > button:last-child';
+  await clickScreenPoint(hostEval, '#sidebar-tab-share');
+  assert.equal(await hostEval(`${query(fpsPriority)}.getAttribute("aria-pressed")`), 'true');
+  await clickScreenPoint(hostEval, picturePriority);
+  await until(() => hostEval(`${query(picturePriority)}.getAttribute("aria-pressed") === "true"`), 'click picture priority');
+  assert.equal(await hostEval('localStorage.getItem("gs.sharePriority")'), 'maintain-resolution');
+  await clickScreenPoint(hostEval, fpsPriority);
+  await until(() => hostEval(`${query(fpsPriority)}.getAttribute("aria-pressed") === "true"`), 'click frame rate priority');
+  assert.equal(await hostEval('localStorage.getItem("gs.sharePriority")'), 'maintain-framerate');
+  await clickScreenPoint(hostEval, '#sidebar-tab-room');
+  console.log('PASS: both sharing priorities respond to mouse clicks and save their selection');
   const voice = await hostEval('window.gameShare.voiceHotkey.configure({active:true,binding:{code:"F8",ctrl:false,alt:false,shift:false}})');
   assert.equal(voice.error, null);
   assert.equal(voice.pressed, false);
@@ -409,6 +421,7 @@ try {
           if (this.track?.kind === 'video' && encoding) {
             window.__videoEncoding = encoding;
             window.__videoEncodings.set(this, encoding);
+            window.__sharePriority = this.getParameters().degradationPreference;
           }
         };
       })()`);
@@ -426,6 +439,12 @@ try {
     }
     if (testVideoScaling) {
       const smooth = await until(() => guest.evaluate('window.__videoEncoding?.scaleResolutionDownBy === 2 && window.__videoEncoding'), 'apply Smooth video encoding');
+      assert.equal(await guest.evaluate('window.__sharePriority'), 'maintain-framerate');
+      await clickScreenPoint(guest.evaluate, picturePriority);
+      await until(() => guest.evaluate('window.__sharePriority === "maintain-resolution"'), 'apply picture priority while sharing');
+      await clickScreenPoint(guest.evaluate, fpsPriority);
+      await until(() => guest.evaluate('window.__sharePriority === "maintain-framerate"'), 'restore frame rate priority while sharing');
+      console.log('PASS: clicking either priority updates the active WebRTC sender');
       await guest.evaluate('document.querySelector("[data-video-quality-preset=standard]").click()');
       const standard = await until(() => guest.evaluate('window.__videoEncoding?.maxBitrate === 1500000 && window.__videoEncoding'), 'apply SD video encoding');
       assert.ok(standard.scaleResolutionDownBy > 1 && standard.scaleResolutionDownBy < smooth.scaleResolutionDownBy);

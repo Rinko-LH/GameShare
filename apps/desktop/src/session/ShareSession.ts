@@ -1,6 +1,7 @@
 import { normalizeVideoBitrateLimit } from '../video-bitrate';
 import { readVoicePreferences, type VoiceMode } from '../voice-settings';
 import { saveNicknamePreference } from '../nickname-preference';
+import { DEFAULT_SHARE_PRIORITY, readSharePriority, saveSharePriority, type SharePriority } from '../share-priority';
 import { DEFAULT_VIDEO_RESOLUTION, normalizeVideoResolution, qualityForResolution, type VideoResolution } from '../video-resolution';
 import {
   isViewQualityPayload,
@@ -14,7 +15,7 @@ import {
 } from '@game-share/protocol';
 import { DEFAULT_SIGNALING_URL, normalizeSignalingAddress, buildIceServers, mergeWithTransportError, type IceServerConfig, type ServerReachability } from '@game-share/shared';
 
-import { CaptureError, CaptureManager } from '../media/CaptureManager';
+import { CaptureError, CaptureManager, CaptureSelectionCancelled } from '../media/CaptureManager';
 import { MicCapture, type MicSettings } from '../media/MicCapture';
 import type { AudioApplication } from '../media/process-audio';
 import { MeshManager } from '../rtc/MeshManager';
@@ -123,6 +124,7 @@ export interface SessionState {
   captureLabel: string | null;
   /** 共享帧率偏好（30/60/120）。编码端 maxFramerate 与采集端共同的上限来源 */
   shareFps: number;
+  sharePriority: SharePriority;
   videoBitrateLimit: number | null;
   videoResolution: VideoResolution;
   /** 本机这次共享是否真的带上了系统声音（采集降级时为 false） */
@@ -198,6 +200,7 @@ const INITIAL_STATE: SessionState = {
   sharing: false,
   captureLabel: null,
   shareFps: 30,
+  sharePriority: DEFAULT_SHARE_PRIORITY,
   videoBitrateLimit: null,
   videoResolution: DEFAULT_VIDEO_RESOLUTION,
   hasAudio: false,
@@ -221,7 +224,12 @@ export class ShareSession {
   #mesh: MeshManager | null = null;
   #roomRecovery: { join?: Promise<RoomJoinedPayload> } | null = null;
   #leavingRoom = false;
-  #state: SessionState = { ...INITIAL_STATE, voiceMode: readVoicePreferences().mode };
+  #state: SessionState = {
+    ...INITIAL_STATE,
+    sharePriority: readSharePriority(),
+    voiceMode: readVoicePreferences().mode,
+  };
+  #appAudioMuted = false;
   #micRequest = 0;
   #voiceHeld = { button: false, keyboard: false };
   #incomingSharePauses: ReadonlyMap<string, ShareReceptionPause> = new Map();
@@ -644,6 +652,7 @@ export class ShareSession {
         signaling: this.signaling,
         videoBitrateLimit: this.#state.videoBitrateLimit,
         videoResolution: this.#state.videoResolution,
+        sharePriority: this.#state.sharePriority,
         // UU/LAN uses reachable local and virtual adapter candidates, avoiding public STUN/TURN routes.
         selectedMediaIp: this.#selectedMediaIp,
         iceServers: this.#lanOnly || this.#selectedMediaIp ? [] : buildIceServers({ turn: turn ? shareTurn(turn) : undefined }),
@@ -922,25 +931,14 @@ export class ShareSession {
 
   /* ---------------- 应用声音（App Audio Track） ---------------- */
 
-  /**
-   * 单独开关应用声音，**不影响画面**。
-   *
-   * 实现上只做 `replaceTrack(null)`：不重新协商、不重新弹采集、不动 video 那条轨。
-   *
-   * ⚠️ 一个诚实的限制：关掉之后**采集并没有停**，只是不再往外发。
-   * 原因是应用声音与画面是**同一次 `getDisplayMedia` 的产物**，
-   * 想「单独重新采一路音频」在 Chromium 里做不到（没有只取音频的桌面捕获）。
-   * 想彻底停止采集，只能停掉整个共享。这一点必须让用户知道 ——
-   * 所以界面上说的是「关闭应用声音」，不是「停止采集声音」。
-   */
   async selectApplicationAudio(source: number | string): Promise<void> {
-    const { application, track } = await this.capture.selectApplicationAudio(source, () => this.stopApplicationAudio());
+    const { track } = await this.capture.selectApplicationAudio(source, () => this.stopApplicationAudio());
     if (this.capture.audioTrack !== track) return;
-    const enabled = !this.#state.audioApplication || this.#state.appAudioEnabled;
+    const enabled = !this.#appAudioMuted;
     this.#mesh?.setLocalTrack('appAudio', enabled ? track : null);
     this.#patch({
       appAudioEnabled: enabled, hasAudio: true, audioMode: 'application',
-      audioApplication: { ...application, title: application.title || `PID ${application.pid}` }, audioFailure: null,
+      audioApplication: this.capture.audioApplication, audioFailure: null,
     });
   }
 
@@ -950,26 +948,20 @@ export class ShareSession {
     this.#patch({ appAudioEnabled: false, hasAudio: false, audioMode: null, audioApplication: null });
   }
 
+  /** 静音只暂停发送。共享期间即使暂时没有音轨，也要记住用户的静音选择。 */
   setAppAudioEnabled(enabled: boolean): void {
-    if (enabled) {
-      const track = this.capture.stream?.getAudioTracks()[0] ?? null;
-      if (!track) {
-        this.pushLog('这次共享没有可用的应用声音轨（采集时就没拿到），无法单独开启');
-        // 不静默当成「开好了」：状态照实说是关着的
-        if (this.#state.appAudioEnabled) this.#patch({ appAudioEnabled: false });
-        return;
-      }
-      if (this.#state.appAudioEnabled) return;
-      this.#mesh?.setLocalTrack('appAudio', track);
-      this.#patch({ appAudioEnabled: true });
-      this.pushLog('已开启应用声音（画面不受影响）');
+    const track = this.capture.audioTrack;
+    if (enabled && !track) {
+      this.pushLog('这次共享没有可用的应用声音轨（采集时就没拿到），无法单独开启');
+      if (this.#state.appAudioEnabled) this.#patch({ appAudioEnabled: false });
       return;
     }
 
-    if (!this.#state.appAudioEnabled) return;
-    this.#mesh?.setLocalTrack('appAudio', null);
-    this.#patch({ appAudioEnabled: false });
-    this.pushLog('已关闭应用声音（画面继续共享）');
+    this.#appAudioMuted = !enabled;
+    if (this.#state.appAudioEnabled === enabled) return;
+    this.#mesh?.setLocalTrack('appAudio', enabled ? track : null);
+    this.#patch({ appAudioEnabled: enabled });
+    this.pushLog(enabled ? '已开启应用声音（画面不受影响）' : '已关闭应用声音（画面继续共享）');
   }
 
   /**
@@ -997,6 +989,7 @@ export class ShareSession {
     // setLocalTrack 换上新轨的同时旧轨就从 sender 上离开了。）
     const wasSharing = this.#state.sharing;
 
+    const frameRate = this.#state.shareFps;
     let stream: MediaStream;
     try {
       if (options.testPattern) {
@@ -1012,11 +1005,15 @@ export class ShareSession {
         stream = await this.capture.startDisplay(options.sourceId, {
           withAudio: options.withAudio,
           audioMode: options.audioMode,
+          frameRate,
         });
+        // 选源期间可能修改了偏好，把最新上限补到新轨上。
+        if (frameRate !== this.#state.shareFps) this.#updateCaptureFrameRate(this.#state.shareFps);
       } else {
         throw new CaptureError('未指定采集源');
       }
     } catch (err) {
+      if (wasSharing && err instanceof CaptureSelectionCancelled) throw err;
       if (wasSharing) {
         // 换源失败：旧采集毫发无损，状态一个字都不改，画面继续。
         this.pushLog(
@@ -1028,12 +1025,13 @@ export class ShareSession {
       throw err;
     }
 
+    if (this.capture.stream !== stream) return;
     const track = stream.getVideoTracks()[0] ?? null;
     const appAudio = stream.getAudioTracks()[0] ?? null;
-    // 旧轨此刻已 ended（换源时 startDisplay 内部停掉了旧采集）；直接把新轨
-    // replaceTrack 上去 —— mid 不变，不重新协商。
+    const appAudioEnabled = appAudio !== null && !this.#appAudioMuted;
+    // 画面切换后替换发送轨，手选声音沿用原轨和静音状态。
     this.#mesh?.setLocalTrack('video', track);
-    this.#mesh?.setLocalTrack('appAudio', appAudio);
+    this.#mesh?.setLocalTrack('appAudio', appAudioEnabled ? appAudio : null);
     if (!wasSharing) {
       this.signaling.setSharing(true, qualityForResolution(this.#state.videoResolution));
     }
@@ -1044,15 +1042,15 @@ export class ShareSession {
       sharing: true,
       captureLabel: this.capture.sourceLabel,
       hasAudio: appAudio !== null,
-      appAudioEnabled: appAudio !== null,
-      audioApplication: null,
+      appAudioEnabled,
+      audioApplication: this.capture.audioApplication,
       audioMode: this.capture.lastAudioMode,
       audioFailure: failure,
     });
     this.pushLog(
       `开始共享：${this.capture.sourceLabel ?? '未知源'}（${track?.getSettings().width ?? '?'}x${
         track?.getSettings().height ?? '?'
-      }，源高 ${this.capture.sourceHeight ?? '?'}，${appAudio ? '含应用声音' : '无声音'}）`,
+      }，源高 ${this.capture.sourceHeight ?? '?'}，${appAudioEnabled ? '含应用声音' : appAudio ? '应用声音已静音' : '无声音'}）`,
     );
     if (failure) {
       this.pushLog(`应用声音未采到，已降级为无声画面：${failure.message}`);
@@ -1083,6 +1081,7 @@ export class ShareSession {
    * 语音通话与屏幕共享是两件独立的事，顺手把人家麦克风关掉是 bug。
    */
   stopShare(reason: 'user' | 'source-closed' = 'user'): void {
+    this.#appAudioMuted = false;
     if (!this.#state.sharing && !this.capture.stream) return;
     this.capture.stop();
     this.#mesh?.setLocalTrack('video', null);
@@ -1155,7 +1154,7 @@ export class ShareSession {
    * 设置共享帧率（30/60/120）。
    *
    * 帧率是**采集源的全局属性**（所有链路共用同一路采集），所以是本机设置，
-   * 不走观看者请求那条信令。共享中修改即时生效（setParameters），未共享时
+   * 不走观看者请求那条信令。共享中更新实际捕获轨和发送端的帧率上限，未共享时
    * 只记偏好，等下一次 startShare 应用。
    */
 
@@ -1164,6 +1163,22 @@ export class ShareSession {
     this.#patch({ shareFps: fps });
     this.pushLog(`共享帧率 → ${fps}`);
     this.#mesh?.setUserFps(fps);
+    this.#updateCaptureFrameRate(fps);
+  }
+
+  setSharePriority(priority: SharePriority): void {
+    if (this.#state.sharePriority === priority) return;
+    saveSharePriority(priority);
+    this.#patch({ sharePriority: priority });
+    this.#mesh?.setSharePriority(priority);
+  }
+
+  #updateCaptureFrameRate(fps: number): void {
+    const track = this.capture.track;
+    void this.capture.setDisplayFrameRate(fps).catch((error: unknown) => {
+      if (track !== this.capture.track || fps !== this.#state.shareFps) return;
+      this.pushLog(`无法更新捕获帧率上限：${error instanceof Error ? error.message : String(error)}`);
+    });
   }
 
   /* ---------------- 只读派生 ---------------- */

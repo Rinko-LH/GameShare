@@ -760,28 +760,142 @@ body {
   flex: 1 1 0;
 }
 
-.sharing-preferences { display: grid; gap: 10px; }
-.sharing-preferences:first-child .share-settings { border-top: 0; padding-top: 4px; }
-
-.panel.share-source { border-top: 0; padding-block: 4px 0; }
+.panel.share-panel {
+  min-width: 0;
+  padding: 10px;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  background: var(--bg-panel);
+}
+.share-panel > .panel {
+  min-width: 0;
+  padding: 0;
+  border: 0;
+}
+.share-panel > .share-source + .share-settings {
+  padding-top: 10px;
+  border-top: 1px solid var(--border);
+}
+.share-panel + .voice-control {
+  padding-top: 0;
+  border-top: 0;
+}
+.share-settings__header {
+  display: grid;
+  grid-template-columns: auto minmax(0, 180px);
+  justify-content: space-between;
+  align-items: center;
+  gap: 8px;
+}
+.share-settings__header h3 {
+  margin: 0;
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--text);
+}
+.share-control-group {
+  display: grid;
+  grid-template-columns: 2.5rem minmax(0, 1fr);
+  align-items: start;
+  column-gap: 6px;
+}
+.share-control-group + .share-control-group {
+  padding-top: 10px;
+  border-top: 1px solid var(--border);
+}
+.share-control-group__label {
+  margin: 0;
+  font-size: 12px;
+  font-weight: 600;
+  line-height: 1.5;
+  color: var(--text);
+}
+.share-control-group__body {
+  display: grid;
+  min-width: 0;
+  gap: 6px;
+}
+.share-control-group__status {
+  margin: 0;
+  font-size: 12px;
+  line-height: 1.5;
+  color: var(--text-dim);
+  overflow-wrap: anywhere;
+}
+.share-control-group__status strong { color: var(--text); }
+.share-control-group__status[data-live="true"] {
+  color: var(--ok);
+  font-weight: 600;
+}
+.share-control-group .audio-failure > .row { flex-wrap: wrap; }
 .share-actions {
   display: grid;
-  grid-template-columns: minmax(0, 1fr) auto;
+  grid-template-columns: minmax(0, 1fr) fit-content(50%);
+  gap: 6px;
 }
-.share-actions > .btn { min-height: 36px; padding-inline: 8px; }
-.share-actions > .btn:not(.btn--primary, .btn--danger) { color: var(--text-dim); }
-.application-audio, .application-audio label { display: grid; gap: 6px; min-width: 0; }
+.share-actions > .btn {
+  min-width: 0;
+  min-height: 34px;
+  padding: 4px 6px;
+  overflow-wrap: anywhere;
+}
+.share-actions > .btn:only-child { grid-column: 1 / -1; }
+.share-actions > .btn:nth-child(2):not(.btn--danger) { color: var(--text-dim); }
+.application-audio { min-width: 0; }
+.share-actions > .application-audio__trigger {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding-inline: 8px;
+  text-align: start;
+}
+.application-audio__trigger::after {
+  flex: none;
+  width: 6px;
+  height: 6px;
+  margin: -3px 3px 0 0;
+  border-right: 1px solid currentColor;
+  border-bottom: 1px solid currentColor;
+  transform: rotate(45deg);
+  content: '';
+}
+.application-audio:has(.application-audio__panel:popover-open) .application-audio__trigger::after {
+  margin-top: 3px;
+  transform: rotate(225deg);
+}
 .application-audio .hint { overflow-wrap: anywhere; }
-.application-audio__mute { display: grid; place-items: center; }
-.application-audio__list {
-  display: grid;
-  max-height: 12rem;
-  overflow: auto;
+.application-audio__mute { display: grid; place-items: center; width: 34px; }
+.application-audio__panel {
+  position: fixed;
+  inset: auto;
+  max-height: min(18rem, var(--available-height, 18rem));
   margin: 0;
-  padding: 3px;
+  padding: 6px;
+  overflow: hidden;
   border: 1px solid var(--border-strong);
   border-radius: 7px;
-  background: var(--bg);
+  background: var(--bg-panel);
+  color: var(--text);
+  box-shadow: 0 4px 12px #0008;
+}
+.application-audio__panel:popover-open {
+  display: grid;
+  grid-template-rows: minmax(0, 1fr) auto;
+  gap: 6px;
+}
+.application-audio__scroll {
+  overflow-y: auto;
+  overscroll-behavior: contain;
+}
+.application-audio__footer {
+  padding-top: 6px;
+  border-top: 1px solid var(--border);
+}
+.application-audio__list {
+  display: grid;
+  margin: 0;
+  padding: 3px;
   list-style: none;
 }
 .application-audio__option {
@@ -830,6 +944,15 @@ body {
   background: var(--accent-dim);
   border-color: var(--border-strong);
   color: var(--accent);
+}
+
+.share-priority {
+  padding: 2px;
+}
+.share-priority > .btn {
+  min-height: 24px;
+  padding: 2px 3px;
+  line-height: 16px;
 }
 
 .quality-control__options { grid-template-columns: repeat(4, minmax(0, 1fr)); }

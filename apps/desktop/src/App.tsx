@@ -16,6 +16,7 @@ import type { LinkStats, RemoteTracks, ShareReceptionPause } from './rtc/types';
 import { formatBitrate } from './rtc/stats';
 import type { LinkDiagnosis } from './rtc/PeerLink';
 import { startFloatTilePump } from './media/float-tile-pump';
+import { CaptureSelectionCancelled } from './media/CaptureManager';
 import { useSpeakingPeers } from './media/useSpeakingPeers';
 import { ShareSession } from './session/ShareSession';
 import { ConnectionPanel } from './ConnectionPanel';
@@ -93,13 +94,6 @@ const UI_AUDIO_MODES: Array<{ mode: AudioCaptureMode; label: I18nKey; title: I18
   { mode: 'system', label: 'audio.system', title: 'audio.system.title' },
   { mode: 'none', label: 'audio.none', title: 'audio.none.title' },
 ];
-
-/** 模式在状态 tag 里的短名 */
-const AUDIO_MODE_LABEL: Partial<Record<AudioCaptureMode, I18nKey>> = {
-  application: 'audio.tag.app',
-  system: 'audio.tag.system',
-  none: 'audio.tag.none',
-};
 
 /**
  * 可选共享帧率。这是发送方本机设置（帧率是采集源的全局属性，与观看者无关），
@@ -337,10 +331,10 @@ export default function App() {
     sharing,
     captureLabel,
     shareFps,
+    sharePriority,
     hasAudio,
     appAudioEnabled,
     audioApplication,
-    audioMode,
     audioFailure,
     micEnabled,
     micTransmitting,
@@ -791,6 +785,7 @@ export default function App() {
 
   const pickSource = useCallback(
     async (sourceId: string) => {
+      const wasSharing = session.getState().sharing;
       setBusy(true);
       setSourceError(null);
       try {
@@ -805,6 +800,7 @@ export default function App() {
         if (session.getState().sharing) setActiveSourceId(sourceId);
         setPickerOpen(false);
       } catch (err) {
+        if (wasSharing && err instanceof CaptureSelectionCancelled) return;
         // 保持面板打开，让用户能立刻改选另一个源。
         // 换源失败时共享还留着（画面没断），文案要跟首次失败区分开。
         const kept = session.getState().sharing;
@@ -1091,15 +1087,7 @@ export default function App() {
     </>
   );
 
-  const currentShareSummary = <p className="hint">
-    {t('share.now')}
-    {captureLabel ?? t('share.unknownSource')}
-    <span className={appAudioEnabled ? 'tag tag--live' : 'tag'}>
-      {appAudioEnabled
-        ? t(isTauri && !audioMode ? 'audio.withSound' : AUDIO_MODE_LABEL[audioMode ?? 'none'] ?? 'audio.withSound')
-        : t(isTauri || audioMode === 'none' ? 'audio.tag.none' : 'share.audioOff')}
-    </span>
-  </p>;
+  const shareAudioStatus = appAudioEnabled ? 'share.audioShared' : hasAudio ? 'share.audioMuted' : 'share.audioNotShared';
 
   const renderSelfTile = (variant: TileVariant, viewer = false) => (
     <VideoTile
@@ -1733,116 +1721,157 @@ export default function App() {
           </section>}
 
           <div id="sidebar-page-share" className="sidebar-page" role="tabpanel" aria-labelledby="sidebar-tab-share" hidden={sidePage !== 'share'}>
-          {inRoom && <section className="panel panel--tight share-source">
-            <h2>{t('share.title')}</h2>
-
-            {sharing ? (
-              <>
-                {currentShareSummary}
-
-                {/* 音频采集失败 → 三选项显式处理，绝不静默降级也不自动换模式。
-                    「继续无声」收起告警；换模式与停止走各自完整流程。 */}
-                {isTauri && audioFailure && <p className="hint hint--warn" role="status">{t('share.windowAudioBlocked')}</p>}
-                {!isTauri && audioFailure && (
-                  <div className="audio-failure" role="alert">
-                    <p className="audio-failure__title">{t('audioFail.title')}</p>
-                    <p className="hint hint--dim">{audioFailure.message}</p>
-                    <div className="row">
-                      <button
-                        type="button"
-                        className="btn"
-                        disabled={busy}
-                        onClick={() => changeAudioMode('system')}
-                      >
-                        {t('audioFail.toSystem')}
-                      </button>
-                      <button
-                        type="button"
-                        className="btn btn--ghost"
-                        onClick={dismissAudioFailure}
-                      >
-                        {t('audioFail.keepSilent')}
-                      </button>
-                      <button
-                        type="button"
-                        className="btn btn--danger"
-                        onClick={() => {
-                          setPickerOpen(false);
-                          session.stopShare();
-                        }}
-                      >
-                        {t('audioFail.cancel')}
-                      </button>
+            <section className="panel panel--tight share-panel" aria-labelledby="share-panel-title">
+              <h2 id="share-panel-title">{t('share.title')}</h2>
+              {inRoom && (
+                <div className="panel panel--tight share-source">
+                  <div className="share-control-group" role="group" aria-labelledby="share-video-label">
+                    <h3 id="share-video-label" className="share-control-group__label">{t('share.videoLabel')}</h3>
+                    <div className="share-control-group__body">
+                      {sharing ? (
+                        <>
+                          <p className="share-control-group__status">
+                            {t('share.now')}<strong>{captureLabel ?? t('share.unknownSource')}</strong>
+                          </p>
+                          <div className="share-actions">
+                            <button
+                              type="button"
+                              className="btn btn--ghost"
+                              onClick={() => void (isTauri ? pickSource('webview-display') : toggleSourcePicker())}
+                              disabled={busy}
+                            >
+                              {isTauri ? t('share.pickAgain') : pickerOpen ? t('share.pickHide') : t('share.pickMore')}
+                            </button>
+                            <button
+                              type="button"
+                              className="btn btn--danger"
+                              onClick={() => {
+                                setPickerOpen(false);
+                                session.stopShare();
+                              }}
+                            >
+                              {t('share.stop')}
+                            </button>
+                          </div>
+                          {(pickerOpen || isTauri) && sourceError && <p className="hint hint--warn">{sourceError}</p>}
+                          {pickerOpen && sourceList}
+                          {pickerOpen && sources.length === 0 && !sourceError && (
+                            <p className="hint hint--dim">{t('share.noSources')}</p>
+                          )}
+                        </>
+                      ) : (
+                        <>
+                          <p className="share-control-group__status">{t('share.videoNotShared')}</p>
+                          <div className="share-actions">
+                            <button
+                              type="button"
+                              className="btn btn--primary"
+                              onClick={() => void (isTauri ? pickSource('webview-display') : refreshSources())}
+                              disabled={busy}
+                            >
+                              {isTauri ? t('share.pickDisplay') : t('share.enumerate')}
+                            </button>
+                            <button
+                              type="button"
+                              className="btn btn--ghost"
+                              onClick={() =>
+                                void run(async () => {
+                                  setActiveSourceId(null);
+                                  await session.startShare({ testPattern: true, label: 'TEST' });
+                                })
+                              }
+                              disabled={busy}
+                              title={t('share.testSourceTitle')}
+                            >
+                              {t('share.testSource')}
+                            </button>
+                          </div>
+                          {sourceError && <p className="hint hint--warn">{sourceError}</p>}
+                          {sourceList}
+                        </>
+                      )}
                     </div>
                   </div>
-                )}
-
-                <div className="row share-actions">
-                  <button
-                    type="button"
-                    className="btn btn--danger"
-                    onClick={() => {
-                      setPickerOpen(false);
-                      session.stopShare();
-                    }}
-                  >
-                    {t('share.stop')}
-                  </button>
-                  <button
-                    type="button"
-                    className="btn btn--ghost"
-                    onClick={() => void (isTauri ? pickSource('webview-display') : toggleSourcePicker())}
-                    disabled={busy}
-                  >
-                    {isTauri ? t('share.pickAgain') : pickerOpen ? t('share.pickHide') : t('share.pickMore')}
-                  </button>
+                  {(sharing || isTauri) && (
+                    <div className="share-control-group" role="group" aria-labelledby="share-audio-label">
+                      <h3 id="share-audio-label" className="share-control-group__label">{t('share.audioLabel')}</h3>
+                      <div className="share-control-group__body">
+                        <div role="status">
+                          <p className="share-control-group__status" data-live={appAudioEnabled}>
+                            {t(sharing ? shareAudioStatus : 'share.audioBeforeVideo')}
+                          </p>
+                          {audioApplication && <p className="share-control-group__status">
+                            {fmt('share.audioSource', { name: audioApplication.title })}
+                          </p>}
+                        </div>
+                        {isTauri && <ApplicationAudioPicker key={sharing ? 'sharing' : 'idle'}
+                          active={audioApplication} muted={!appAudioEnabled} disabled={busy || !sharing}
+                          onSelect={app => session.selectApplicationAudio(app.pid)}
+                          onToggleMute={() => session.setAppAudioEnabled(!appAudioEnabled)} />}
+                        {isTauri && audioFailure && (
+                          <p className="hint hint--warn" role="status">{t('share.windowAudioBlocked')}</p>
+                        )}
+                        {!isTauri && audioFailure && (
+                          <div className="audio-failure" role="alert">
+                            <p className="audio-failure__title">{t('audioFail.title')}</p>
+                            <p className="hint hint--dim">{audioFailure.message}</p>
+                            <div className="row">
+                              <button
+                                type="button"
+                                className="btn"
+                                disabled={busy}
+                                onClick={() => changeAudioMode('system')}
+                              >
+                                {t('audioFail.toSystem')}
+                              </button>
+                              <button
+                                type="button"
+                                className="btn btn--ghost"
+                                onClick={dismissAudioFailure}
+                              >
+                                {t('audioFail.keepSilent')}
+                              </button>
+                              <button
+                                type="button"
+                                className="btn btn--danger"
+                                onClick={() => {
+                                  setPickerOpen(false);
+                                  session.stopShare();
+                                }}
+                              >
+                                {t('audioFail.cancel')}
+                              </button>
+                            </div>
+                          </div>
+                        )}
+                      </div>
+                    </div>
+                  )}
                 </div>
+              )}
 
-                {(pickerOpen || isTauri) && sourceError && <p className="hint hint--warn">{sourceError}</p>}
-                {isTauri && <ApplicationAudioPicker active={audioApplication} muted={!appAudioEnabled} disabled={busy}
-                  onSelect={app => session.selectApplicationAudio(app.pid)}
-                  onToggleMute={() => session.setAppAudioEnabled(!appAudioEnabled)} />}
-                {pickerOpen && sourceList}
-                {pickerOpen && sources.length === 0 && !sourceError && (
-                  <p className="hint hint--dim">{t('share.noSources')}</p>
-                )}
-              </>
-            ) : (
-              <>
-                <div className="row share-actions">
-                  <button
-                    type="button"
-                    className="btn btn--primary"
-                    onClick={() => void (isTauri ? pickSource('webview-display') : refreshSources())}
-                    disabled={busy}
-                  >
-                    {isTauri ? t('share.pickDisplay') : t('share.enumerate')}
-                  </button>
-                  <button
-                    type="button"
-                    className="btn btn--ghost btn--shrink"
-                    onClick={() =>
-                      void run(async () => {
-                        setActiveSourceId(null);
-                        await session.startShare({ testPattern: true, label: 'TEST' });
-                      })
-                    }
-                    disabled={busy}
-                    title={t('share.testSourceTitle')}
-                  >
-                    {t('share.testSource')}
-                  </button>
+              <div className="panel panel--tight share-settings">
+                <div className="share-settings__header">
+                  <h3>{t('share.settings')}</h3>
+                  {isTauri && <div className="settings-options segmented-control share-priority" role="group" aria-label={t('share.priority')}>
+                    <button
+                      type="button"
+                      className="btn"
+                      aria-pressed={sharePriority === 'maintain-framerate'}
+                      onClick={() => session.setSharePriority('maintain-framerate')}
+                    >
+                      {t('share.priorityFps')}
+                    </button>
+                    <button
+                      type="button"
+                      className="btn"
+                      aria-pressed={sharePriority === 'maintain-resolution'}
+                      onClick={() => session.setSharePriority('maintain-resolution')}
+                    >
+                      {t('share.priorityPicture')}
+                    </button>
+                  </div>}
                 </div>
-
-                {sourceError && <p className="hint hint--warn">{sourceError}</p>}
-                {sourceList}
-              </>
-            )}
-          </section>}
-
-            <div className="sharing-preferences">
-              <section className="panel panel--tight share-settings">
-                <h2>{t('share.settings')}</h2>
                 {!isTauri && <div className="share-setting" role="group" aria-label={t('share.modeAria')}>
                   <span className="share-setting__label">{t('share.modeAria')}</span>
                   <div className="settings-options settings-options--three">
@@ -1882,9 +1911,9 @@ export default function App() {
                 </div>
 
                 {qualityControl}
-              </section>
-              <VoicePanel session={session} busy={busy} visible={!sideCollapsed && sidePage === 'share'} run={run} binding={voiceBinding} setBinding={setVoiceBinding} recording={voiceRecording} setRecording={setVoiceRecording} error={voiceHotkeyError} />
-            </div>
+              </div>
+            </section>
+            <VoicePanel session={session} busy={busy} visible={!sideCollapsed && sidePage === 'share'} run={run} binding={voiceBinding} setBinding={setVoiceBinding} recording={voiceRecording} setRecording={setVoiceRecording} error={voiceHotkeyError} />
           </div>
           </div>
         </aside>
