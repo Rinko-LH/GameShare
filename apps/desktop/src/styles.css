@@ -1148,6 +1148,100 @@ body {
 .room-panel__actions { display: flex; gap: 6px; margin-inline-start: auto; }
 .room-panel__members { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: start; gap: 8px; }
 
+/* Tauri 侧栏按操作层级分配高度。 */
+.app--tauri .app__side {
+  --sidebar-option-height: 26px;
+  --sidebar-control-height: 30px;
+  --sidebar-primary-height: 34px;
+  gap: 10px;
+}
+.app--tauri .app__body--side-framed .sidebar-header { padding-top: 10px; }
+.app--tauri .sidebar-header,
+.app--tauri .sidebar-page { gap: 10px; }
+.app--tauri .sidebar-tabs {
+  --segment-gap: 3px;
+  padding: 3px;
+}
+.app--tauri .sidebar-tabs > .btn {
+  min-height: var(--sidebar-control-height);
+  padding-block: 3px;
+}
+.app--tauri .app__side .room-panel { padding-block: 8px; }
+.app--tauri .app__side .room-panel__actions > .btn,
+.app--tauri .app__side .room-panel__leave { min-height: var(--sidebar-option-height); }
+
+.app--tauri .app__side .connection-panel { padding-bottom: 8px; }
+.app--tauri .app__side .connection-config-form { gap: 10px; }
+.app--tauri .app__side .connection-roles label {
+  min-height: var(--sidebar-primary-height);
+  padding-block: 4px;
+}
+.app--tauri .app__side .connection-config-form .field__input {
+  min-height: var(--sidebar-control-height);
+  padding-block: 4px;
+}
+.app--tauri .app__side .connection-config-form [data-invitation] {
+  height: 96px;
+  min-height: 58px;
+}
+.app--tauri .app__side .connection-config-form > .connection-submit {
+  min-height: var(--sidebar-primary-height);
+  padding-block: 4px;
+}
+.app--tauri .app__side .connection-network { gap: 8px; }
+.app--tauri .app__side .connection-network > legend { margin-block-end: 6px; }
+.app--tauri .app__side .connection-network > .connection-option { padding-block: 8px; }
+.app--tauri .app__side .connection-option,
+.app--tauri .app__side .connection-manual__fields { gap: 8px; }
+
+.app--tauri .app__side .share-panel {
+  container-type: inline-size;
+  gap: 10px;
+  padding: 9px;
+}
+.app--tauri .app__side .share-panel > .panel { gap: 8px; }
+.app--tauri .app__side .share-source + .share-settings,
+.app--tauri .app__side .share-control-group + .share-control-group { padding-top: 8px; }
+.app--tauri .app__side .share-control-group__body { gap: 5px; }
+.app--tauri .app__side .share-actions > .btn { min-height: var(--sidebar-control-height); }
+.app--tauri .app__side .share-actions > .btn:is(.btn--primary, .btn--danger) { min-height: var(--sidebar-primary-height); }
+.app--tauri .app__side .application-audio__mute { width: var(--sidebar-control-height); }
+.app--tauri .app__side .settings-options { padding: 2px; }
+.app--tauri .app__side .settings-options > .btn {
+  min-height: var(--sidebar-option-height);
+  padding-block: 2px;
+}
+.app--tauri .app__side .share-setting { gap: 4px; }
+
+.app--tauri .app__side .voice-control { gap: 8px; padding-bottom: 8px; }
+.app--tauri .app__side .voice-control__options > .btn { min-height: var(--sidebar-control-height); }
+.app--tauri .app__side .voice-control__ptt,
+.app--tauri .app__side .voice-control__recorder { gap: 8px; padding: 7px; }
+.app--tauri .app__side .audio-devices > summary {
+  min-height: var(--sidebar-control-height);
+  padding-block: 4px;
+}
+.app--tauri .app__side .audio-devices__body { gap: 10px; padding: 8px; }
+.app--tauri .app__side .audio-devices__group { gap: 8px; }
+.app--tauri .app__side .audio-devices__group + .audio-devices__group { padding-top: 8px; }
+.app--tauri .app__side .audio-devices__option { min-height: var(--sidebar-control-height); padding-block: 2px; }
+
+@container (min-width: 264px) {
+  .app--tauri .app__side .share-settings > .share-setting {
+    grid-template-columns: 2.5rem minmax(0, 1fr);
+    align-items: center;
+    gap: 6px;
+  }
+}
+
+@media (pointer: coarse) {
+  .app--tauri .app__side {
+    --sidebar-option-height: 44px;
+    --sidebar-control-height: 44px;
+    --sidebar-primary-height: 44px;
+  }
+}
+
 .roomcode__value {
   font-family: ui-monospace, 'Cascadia Mono', Consolas, monospace;
   font-size: 14px;

@@ -1047,7 +1047,7 @@ export default function App() {
   /* ---------------- 渲染 ---------------- */
 
   const qualityControl = <div className="share-setting quality-control" role="group" aria-label={t('share.quality')} data-video-quality={videoQuality.id}>
-    <span className="share-setting__label">{t('share.quality')}</span>
+    <span className="share-setting__label">{t(isTauri ? 'share.qualityLabel' : 'share.quality')}</span>
     <div className="settings-options quality-control__options segmented-control">
       <button type="button" className="btn settings-option--divider-after" data-video-quality-auto
         aria-pressed={videoQuality.id === 'auto'} onClick={() => changeVideoQuality(AUTO_VIDEO_QUALITY)}>
@@ -1943,7 +1943,7 @@ export default function App() {
 
                 {/* 未共享时也可预设帧率：只记偏好，startShare 时应用 */}
                 <div className="share-setting" role="group" aria-label={t('share.fpsAria')}>
-                  <span className="share-setting__label">{t('share.fpsAria')}</span>
+                  <span className="share-setting__label">{t(isTauri ? 'share.fpsLabel' : 'share.fpsAria')}</span>
                   <div className="settings-options settings-options--three segmented-control">
                     {UI_FPS_OPTIONS.map((fps) => (
                       <button
