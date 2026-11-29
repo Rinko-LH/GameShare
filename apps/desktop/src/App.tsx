@@ -123,7 +123,12 @@ export default function App() {
   const t = useI18n();
 
   const isTauri = window.gameShare?.runtime === 'tauri';
-  const [savedConnectionConfig, setSavedConnectionConfig] = useState<ConnectionConfig>(readConnectionConfig);
+  const [savedConnectionConfig, setSavedConnectionConfig] = useState<ConnectionConfig>(() => {
+    const config = readConnectionConfig();
+    return isTauri && config.mediaPolicy === 'local-auto'
+      ? { ...config, mediaPolicy: 'internet-auto' }
+      : config;
+  });
   const [guestConnectionConfig, setGuestConnectionConfig] = useState(DEFAULT_CONNECTION_CONFIG);
   const [selectedMediaIp, setSelectedMediaIp] = useState('');
   const [pendingInvitation, setPendingInvitation] = useState('');

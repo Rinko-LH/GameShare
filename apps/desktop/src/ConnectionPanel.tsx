@@ -15,9 +15,9 @@ const TAURI_SIGNALING_LABELS = {
 } as const;
 const TAURI_MEDIA_LABELS = {
   'internet-auto': 'conn.media.automaticShort',
-  'local-auto': 'conn.media.localAutoShort',
   'selected-ip-experimental': 'conn.media.manualIp',
 } as const;
+const TAURI_MEDIA_CHOICES = Object.keys(TAURI_MEDIA_LABELS) as (keyof typeof TAURI_MEDIA_LABELS)[];
 
 function RecommendationStar() {
   return <svg className="connection-recommendation-star" width="12" height="12" viewBox="0 0 16 16" aria-hidden="true" focusable="false">
@@ -72,8 +72,6 @@ export function ConnectionPanel(props: Props) {
   const OptionGroup = isTauri ? 'fieldset' : 'div';
   const NetworkGroup = simpleJoin ? 'div' : 'fieldset';
   const { signaling, mediaPolicy } = props.config;
-  const tauriMediaChoices = (Object.keys(TAURI_MEDIA_LABELS) as ConnectionConfig['mediaPolicy'][])
-    .filter(value => !joining || value !== 'local-auto');
   const selectedIp = mediaPolicy === 'selected-ip-experimental';
   const cloud = signaling === 'cloudflare';
   const addresses = [...new Set([...(props.server?.lanUrls ?? []), ...(props.server?.publicV4Urls ?? []), ...(props.server?.publicV6Urls ?? [])])];
@@ -218,8 +216,8 @@ export function ConnectionPanel(props: Props) {
       <OptionGroup className="connection-option">
         {isTauri ? <>
           <legend id={`${formId}-media-title`}>{t('conn.media.streamConnection')}</legend>
-          <div className={`settings-options segmented-control connection-media-options${joining ? '' : ' settings-options--three'}`} role="group" aria-labelledby={`${formId}-media-title`}>
-            {tauriMediaChoices.map(value => (
+          <div className="settings-options segmented-control connection-media-options" role="group" aria-labelledby={`${formId}-media-title`}>
+            {TAURI_MEDIA_CHOICES.map(value => (
               <button key={value} type="button" className="btn" data-media-policy={value} aria-pressed={mediaPolicy === value}
                 aria-label={value === 'internet-auto' ? fmt('conn.recommendedOption', { option: t(TAURI_MEDIA_LABELS[value]) }) : undefined}
                 title={value === 'internet-auto' ? t('conn.recommended') : undefined}
@@ -229,7 +227,6 @@ export function ConnectionPanel(props: Props) {
               </button>
             ))}
           </div>
-          {!joining && mediaPolicy === 'local-auto' && <p className="hint">{t('conn.media.localAutoHint')}</p>}
         </> : <label className="ip-connect__field"><span>{t('conn.media')}</span>
           <select data-media-policy className="field__input field__input--compact" value={mediaPolicy} disabled={locked || inherited} onChange={event => props.onConfig({ ...props.config, mediaPolicy: event.target.value as ConnectionConfig['mediaPolicy'] })}>
             {MEDIA_STRATEGIES.map(({ value }) => <option key={value} value={value}>{t(`conn.media.${value}`)}</option>)}

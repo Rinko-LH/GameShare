@@ -12,7 +12,6 @@ const exe = path.resolve(process.argv[2]);
 const development = process.argv.includes('--dev');
 const captureScreenshots = process.argv.includes('--screenshots');
 const useCloudflare = process.argv.includes('--cloudflare');
-const mediaPolicy = process.argv.includes('--lan-media') ? 'local-auto' : 'internet-auto';
 const electronArg = process.argv.find((argument) => argument.startsWith('--electron='));
 const electronExe = electronArg && path.resolve(electronArg.slice('--electron='.length));
 const profiles = path.resolve(import.meta.dirname, '../../../.cache/tauri-client-check', randomUUID());
@@ -233,11 +232,9 @@ try {
   let address = networks.lanUrls[0] ?? networks.publicV4Urls[0] ?? networks.publicV6Urls[0];
   assert.ok(address, 'Test requires a non-loopback adapter');
   await click(hostEval, `[data-signaling="${useCloudflare ? 'cloudflare' : 'ip'}"]`);
-  await click(hostEval, `[data-media-policy="${mediaPolicy}"]`);
-  assert.equal(await hostEval(`document.querySelector('[data-media-policy="${mediaPolicy}"]').getAttribute('aria-pressed')`), 'true');
-  if (mediaPolicy === 'local-auto') {
-    assert.equal(await hostEval('Boolean(document.querySelector("[data-media-ip]"))'), false);
-  }
+  assert.deepEqual(await hostEval(`[...document.querySelectorAll('[data-media-policy]')].map(button => button.dataset.mediaPolicy)`),
+    ['internet-auto', 'selected-ip-experimental']);
+  assert.equal(await hostEval(`document.querySelector('[data-media-policy="internet-auto"]').getAttribute('aria-pressed')`), 'true');
   if (useCloudflare) {
     // Public smoke tests must never forward to a different instance already on port 8080.
     const local = await hostEval('window.gameShare.server.setEnabled(true)');
@@ -250,10 +247,6 @@ try {
     assert.equal(tunnel.state, 'stopped');
     assert.equal(tunnel.available, true);
   } else {
-    if (mediaPolicy === 'local-auto' && new Set([...networks.lanUrls, ...networks.publicV4Urls, ...networks.publicV6Urls]).size > 1) {
-      assert.equal(await hostEval('document.querySelector("[data-room-address=local]").value'), '',
-        'The host must choose a reachable interface when several addresses are available');
-    }
     await fill(hostEval, '[data-room-address=local]', address);
   }
   await clickText(hostEval, '创建房间');
@@ -317,7 +310,7 @@ try {
   assert.equal(decoded.server, address);
   assert.equal(decoded.room, room);
   assert.equal(decoded.signaling, useCloudflare ? 'cloudflare' : 'ip');
-  assert.equal(decoded.mediaPolicy, mediaPolicy);
+  assert.equal(decoded.mediaPolicy, 'internet-auto');
   assert.equal(await hostEval('document.querySelector("[data-check-signaling-address]").href'), new URL('/health', address).href);
   await click(hostEval, '[data-copy-signaling-address]');
   await until(() => hostEval(`window.__copiedInvite === ${JSON.stringify(address)}`), 'copy the signaling address without the room code');
@@ -337,6 +330,7 @@ try {
     if (!legacy) {
       assert.equal(await guest.evaluate('Boolean(document.querySelector(".connection-manual [data-join-address]"))'), true);
       assert.equal(await guest.evaluate('Boolean(document.querySelector(".connection-manual [data-signaling]"))'), false);
+      assert.equal(await guest.evaluate('Boolean(document.querySelector(\'[data-media-policy="local-auto"]\'))'), false);
     }
     const savedConfig = await guest.evaluate('localStorage.getItem("gs.connectionConfig")');
     await fill(guest.evaluate, '[data-invitation]', invitation);

@@ -35,7 +35,6 @@ node apps/tauri/tests/check-client.mjs .cache/tauri-target/x86_64-pc-windows-msv
 | --- | --- |
 | `--window-capture` | 用真实窗口替代第一路测试源。按终端提示在 WebView2 共享面板中手动选择测试窗口。 |
 | `--cloudflare` | 临时创建公网入口，验证邀请、入房和关闭隧道。需要匹配的 `cloudflared.exe`。 |
-| `--lan-media` | 让房主选择「局域网 / UU」，验证房间邀请携带该媒体策略。可与 `--cloudflare` 一起使用。 |
 | `"--electron=<旧版 GameShare.exe 的路径>"` | 用 Electron 替代第三个发送者验证旧客户端互通。 |
 | `--screenshots` | 将测试画面写入 `.cache/tauri-client-check/` 下本次测试的目录。 |
 | `--dev` | 验证已编译的开发版 EXE。运行前保持端口 `1420` 上的 Vite 开发服务运行。 |
