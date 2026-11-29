@@ -301,7 +301,6 @@ const ZH = {
   'float.hotkeyTakenTitle': '快捷键被别的窗口占用了（同时开多个客户端时只有一个能拿到），这里点开关作用一样',
   'float.barGripTitle': '按住画面任意处拖动这个浮窗',
   'float.opacity': '透明度',
-  'float.opacityTitle': '调低能让后面的游戏透出来，代价是共享画面也一起变淡',
   'float.split': '拆成 {n} 个小窗',
   'float.splitTitle':
     '每一路画面拆成一个独立小窗，各自拖动、各自缩放、各自置顶。窗数 = 总人数 − 1 = {n} 个（自己这一路本地预览就能看）。画面仍然由这个窗口搬给它们，所以它会收成一条贴底的控制条 —— 声音和房间码都在那条上。',
@@ -644,7 +643,6 @@ const EN: Dict = {
   'float.hotkeyTakenTitle': 'The hotkey is taken by another window (only one client gets it when running multiple), the toggle here still works',
   'float.barGripTitle': 'Drag anywhere on the picture to move the overlay',
   'float.opacity': 'Opacity',
-  'float.opacityTitle': 'Lower it to see the game behind — the shared picture fades too',
   'float.split': 'Split into {n} tiles',
   'float.splitTitle':
     'Each stream becomes its own always-on-top tile, draggable and resizable. Count = players − 1 = {n} (your own preview stays local). This window still feeds them the frames, so it collapses into a bottom bar — sound and room code live there.',

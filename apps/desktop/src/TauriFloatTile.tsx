@@ -122,7 +122,7 @@ export default function TauriFloatTile({ label }: { label: string }) {
         </div>
       </div>
       <div className="tilewin__settings">
-        <label className="tilewin__slider" title={t('float.opacityTitle')}>
+        <label className="tilewin__slider">
           <span>{t('float.opacity')}</span>
           <input data-float-opacity type="range" min={MIN_FLOAT_OPACITY * 100} max={100} step={5}
             value={Math.round(opacity * 100)} aria-label={t('view.opacity')} aria-valuetext={`${Math.round(opacity * 100)}%`}

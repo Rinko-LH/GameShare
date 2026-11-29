@@ -1167,12 +1167,12 @@ export default function App() {
       shareAudioVolume: appVol,
     };
   }) : [];
-  if (isTauri && localShareId) {
+  if (isTauri && room && localShareId) {
     viewerParticipants.push({
       id: localShareId,
-      name: t('share.localPreview'),
+      name: room.self.nickname,
       sharing: true,
-      speaking: false,
+      speaking: speakingIds.has(localShareId),
       local: true,
     });
   }

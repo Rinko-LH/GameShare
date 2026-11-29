@@ -17,8 +17,8 @@
   flex: none;
   flex-wrap: wrap;
   align-items: center;
-  gap: 8px;
-  padding: 4px;
+  gap: 4px 8px;
+  padding: 2px 4px;
   border: 1px solid var(--border);
   border-radius: 9px;
   background: var(--bg-panel);
@@ -58,6 +58,11 @@
   font-weight: 600;
   cursor: pointer;
   transition: background-color 120ms ease, border-color 120ms ease;
+}
+
+.share-viewer__toolbar .share-viewer__button {
+  min-height: 28px;
+  padding-block: 2px;
 }
 
 .share-viewer__button svg { flex: none; }
@@ -201,6 +206,10 @@
 .share-viewer [data-speaking="true"] > .share-viewer__name,
 .share-viewer [data-speaking="true"] > .share-viewer__card-chrome > .share-viewer__name {
   color: var(--ok);
+}
+
+.share-viewer__preview-label {
+  color: var(--text);
 }
 
 .share-viewer__icon-button {

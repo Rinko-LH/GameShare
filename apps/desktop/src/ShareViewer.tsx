@@ -78,6 +78,9 @@ export function ShareViewer({
   const screenTile = (peer: ShareViewerParticipant, variant: TileVariant) => {
     const focused = variant === 'main';
     const focusLabel = t('tile.enlarge');
+    const name = peer.local ? peer.name + t('room.memberSelf') : peer.name;
+    const previewLabel = peer.local ? t('share.localPreview') : '';
+    const title = previewLabel ? `${name} ${previewLabel}` : name;
     return (
       <article
         className="share-viewer__card"
@@ -88,11 +91,12 @@ export function ShareViewer({
         data-local-preview={peer.local || undefined}
         data-focused={focused}
         data-speaking={peer.speaking}
-        aria-label={peer.name}
+        aria-label={title}
       >
         <div className="share-viewer__card-chrome">
-          <span className="share-viewer__name" title={peer.name}>
-            <SpeakingMark active={peer.speaking} />{peer.name}
+          <span className="share-viewer__name" title={title}>
+            <SpeakingMark active={peer.speaking} />{name}
+            {previewLabel && <> <span className="share-viewer__preview-label">{previewLabel}</span></>}
           </span>
           {!peer.local && <div className="share-viewer__card-actions">
             {audioControls(peer)}
@@ -107,7 +111,7 @@ export function ShareViewer({
           ) : renderMedia(peer, variant)}
           {!focused && (
             <button type="button" className="share-viewer__picture-trigger" data-viewer-action="focus"
-              aria-label={`${focusLabel} · ${peer.name}`}
+              aria-label={`${focusLabel} · ${title}`}
               onClick={(event) => {
                 focusMainCard.current = event.detail === 0;
                 onFocus(peer.id);
