@@ -19,6 +19,7 @@ mkdirSync(profiles, { recursive: true });
 const apps = [];
 const sockets = [];
 const captureTitle = process.argv.includes('--window-capture') ? `GS-Capture-${randomUUID()}` : '';
+const autoSelectTestWindow = process.argv.includes('--auto-select-test-window');
 let captureProcess;
 let nextCommand = 0;
 let stopping = false;
@@ -50,10 +51,12 @@ async function launch(name, legacy = false) {
     });
   });
   const profile = path.join(profiles, name);
+  const testPicker = autoSelectTestWindow && captureTitle && name === 'guest-1'
+    ? ` --auto-select-window-capture-source-by-title=${captureTitle}` : '';
   const env = legacy
     ? { ...process.env, GAMESHARE_EMBEDDED_SERVER: '0' }
     : { ...process.env, WEBVIEW2_USER_DATA_FOLDER: profile,
-        WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS: `--remote-debugging-port=${port}` };
+        WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS: `--remote-debugging-port=${port}${testPicker}` };
   delete env.ELECTRON_RUN_AS_NODE;
   const child = spawn(legacy ? electronExe : exe, legacy
     ? [`--remote-debugging-port=${port}`, `--user-data-dir=${profile}`] : [], {
@@ -195,7 +198,7 @@ try {
     captureProcess = spawn('powershell.exe', [
       '-NoProfile', '-STA', '-ExecutionPolicy', 'Bypass',
       '-File', path.join(import.meta.dirname, 'capture-window.ps1'), '-Title', captureTitle,
-    ], { stdio: 'ignore', windowsHide: true });
+    ], { stdio: 'ignore' });
   }
   const host = await launch('host');
   const hostEval = host.evaluate;
@@ -205,6 +208,12 @@ try {
     RTCPeerConnection.prototype.setRemoteDescription = function (...args) {
       connections.add(this);
       return setDescription.apply(this, args);
+    };
+    window.__inboundVideo = async (track) => {
+      const receiver = [...connections].flatMap(pc => pc.getReceivers()).find(receiver => receiver.track === track);
+      const stats = receiver && [...(await receiver.getStats()).values()];
+      const video = stats && stats.find(report => report.type === 'inbound-rtp' && report.kind === 'video');
+      return video && { frames: video.framesDecoded, time: video.timestamp };
     };
     window.__shareReception = async (peerId) => {
       const voice = [...document.querySelectorAll('audio[data-audio-role="voice"]')]
@@ -429,7 +438,7 @@ try {
         };
       })()`);
     }
-    if (testVideoScaling) {
+    if (testVideoScaling || useRealCapture) {
       await guest.evaluate(`(() => {
         const setParameters = RTCRtpSender.prototype.setParameters;
         window.__videoEncodings = new Map();
@@ -443,10 +452,12 @@ try {
           }
         };
       })()`);
+    }
+    if (testVideoScaling) {
       await guest.evaluate('document.querySelector("[data-video-quality-preset=smooth]").click()');
       assert.equal(await guest.evaluate('document.querySelector("[data-video-quality-preset=smooth]").getAttribute("aria-pressed")'), 'true');
     }
-    if (useRealCapture) console.log(`在 WebView2 选源窗口中选择测试窗口 ${captureTitle}`);
+    if (useRealCapture && !autoSelectTestWindow) console.log(`在 WebView2 选源窗口中选择测试窗口 ${captureTitle}`);
     await clickText(guest.evaluate, useRealCapture ? '选择窗口或屏幕' : '测试源');
     try {
       await until(() => guest.evaluate('Array.from(document.querySelectorAll("button")).some(b => b.textContent.trim() === "停止共享" && b.getClientRects().length)'),
@@ -491,6 +502,46 @@ try {
       await until(() => hostEval(`Boolean(${query(`${peerSelector(firstPeerId)} .share-viewer__card-chrome .tag--link-connected`)})`),
         'the shared picture header displays the sender’s connection state');
       assert.equal(await hostEval(`${query(viewer)}.dataset.layout`), 'focus');
+      if (useRealCapture) {
+        const video = query(`${peerSelector(firstPeerId)} video`);
+        const sample = () => Promise.all([
+          guest.evaluate(`(async () => {
+            const track = ${query(previewVideo)}?.srcObject?.getVideoTracks()[0];
+            const sender = [...window.__videoEncodings.keys()].find(sender => sender.track === track);
+            if (!sender) return null;
+            const stats = await sender.getStats();
+            const out = [...stats.values()].find(report => report.type === 'outbound-rtp' && report.kind === 'video');
+            if (!out) return null;
+            return { time: out.timestamp, delivered: track.stats?.deliveredFrames,
+              input: stats.get(out.mediaSourceId)?.frames, encoded: out.framesEncoded,
+              limit: sender.getParameters().encodings[0]?.maxFramerate, reason: out.qualityLimitationReason };
+          })()`),
+          hostEval(`window.__inboundVideo(${video}?.srcObject?.getVideoTracks()[0])`),
+        ]);
+        await until(async () => {
+          const [out, inbound] = await sample();
+          return out?.encoded > 0 && inbound?.frames > 20;
+        }, 'viewer decodes the live window capture');
+        const start = await sample();
+        await sleep(5000);
+        const end = await sample();
+        const fps = (index, field) => Number.isFinite(start[index]?.[field]) && Number.isFinite(end[index]?.[field])
+          ? Math.round((end[index][field] - start[index][field]) * 10000 / (end[index].time - start[index].time)) / 10
+          : null;
+        const measured = { delivered: fps(0, 'delivered'), encoderInput: fps(0, 'input'), encoded: fps(0, 'encoded'),
+          decoded: fps(1, 'frames'), senderLimit: end[0]?.limit, limitation: end[0]?.reason };
+        assert.equal(measured.senderLimit, 30, JSON.stringify(measured));
+        assert.ok(measured.decoded >= 24, JSON.stringify(measured));
+        console.log('PASS: measured 30 fps window share', measured);
+
+        await guest.evaluate('window.gameShare.clipboard.writeText = async text => { window.__captureReport = text; return true; }');
+        await clickText(guest.evaluate, '诊断日志');
+        await clickText(guest.evaluate, '复制诊断报告');
+        const report = await until(() => guest.evaluate('window.__captureReport'), 'copy capture diagnostics');
+        assert.match(report, /Capture window .*track setting 30 fps .*delivered (?:\d+|\?) fps/);
+        assert.match(report, /Video to .*encoder input \d+ fps .*encoded \d+ fps .*sender limit 30 fps/);
+        await click(guest.evaluate, '.log-dialog__header button:last-child');
+      }
     }
     if (i === 2) {
       await until(async () => await decodedShares(guest.evaluate) === 2, 'local and remote screens are both visible while sharing');

@@ -14,7 +14,7 @@ interface Sample {
   bytes: number;
   frames: number;
   bitrateBps: number | null;
-  fps: number;
+  fps: number | null;
 }
 
 export class PeerStats {
@@ -55,21 +55,22 @@ export class PeerStats {
       if (s.type === 'inbound-rtp' && s.kind === 'video' && s.isRemote !== true) {
         inbound = this.#readInbound(s, codecs);
       } else if (s.type === 'outbound-rtp' && s.kind === 'video') {
-        outbound = this.#readOutbound(s, codecs);
+        const sourceId = str(s.mediaSourceId);
+        outbound = this.#readOutbound(s, codecs, sourceId ? byId.get(sourceId) : undefined);
       }
     }
 
     return { inbound, outbound, route: this.#readRoute(byId) };
   }
 
-  #diff(key: string, bytes: number, frames: number, timestamp: unknown): { bitrateBps: number | null; fps: number } {
+  #diff(key: string, bytes: number, frames: number, timestamp: unknown): Pick<Sample, 'bitrateBps' | 'fps'> {
     const now = typeof timestamp === 'number' && Number.isFinite(timestamp) ? timestamp : Date.now();
     const prev = this.#prev.get(key);
     // getStats 可能复用同一份报告；重复或乱序读取不能把有效速率抹为零。
     if (prev && now <= prev.at) return { bitrateBps: prev.bitrateBps, fps: prev.fps };
     if (!prev || bytes < prev.bytes || frames < prev.frames) {
-      this.#prev.set(key, { at: now, bytes, frames, bitrateBps: null, fps: 0 });
-      return { bitrateBps: null, fps: 0 };
+      this.#prev.set(key, { at: now, bytes, frames, bitrateBps: null, fps: null });
+      return { bitrateBps: null, fps: null };
     }
 
     const dt = (now - prev.at) / 1000;
@@ -91,7 +92,7 @@ export class PeerStats {
       framesDecoded: frames,
       framesDropped: num(s.framesDropped),
       // 浏览器给的 framesPerSecond 在部分版本上缺失，用差分值兜底
-      framesPerSecond: num(s.framesPerSecond) || diff.fps,
+      framesPerSecond: num(s.framesPerSecond) || (diff.fps ?? 0),
       keyFramesDecoded: num(s.keyFramesDecoded),
       bytesReceived: bytes,
       bitrateBps: diff.bitrateBps,
@@ -103,14 +104,21 @@ export class PeerStats {
     };
   }
 
-  #readOutbound(s: Record<string, unknown>, codecs: Map<string, string>): VideoOutbound {
+  #readOutbound(
+    s: Record<string, unknown>,
+    codecs: Map<string, string>,
+    source: Record<string, unknown> | undefined,
+  ): VideoOutbound {
     const bytes = num(s.bytesSent);
     const frames = num(s.framesEncoded);
     const diff = this.#diff(`out:${String(s.id)}`, bytes, frames, s.timestamp);
 
     return {
       framesEncoded: frames,
-      framesPerSecond: num(s.framesPerSecond) || diff.fps,
+      framesPerSecond: num(s.framesPerSecond) || (diff.fps ?? 0),
+      sourceFramesPerSecond: this.#readSourceFrameRate(source),
+      encoderImplementation: str(s.encoderImplementation),
+      powerEfficientEncoder: typeof s.powerEfficientEncoder === 'boolean' ? s.powerEfficientEncoder : null,
       bytesSent: bytes,
       bitrateBps: diff.bitrateBps,
       qualityLimitationReason:
@@ -121,6 +129,18 @@ export class PeerStats {
       targetBitrate: typeof s.targetBitrate === 'number' ? s.targetBitrate : null,
       codec: codecs.get(String(s.codecId)) ?? null,
     };
+  }
+
+  #readSourceFrameRate(source: Record<string, unknown> | undefined): number | null {
+    if (source?.type !== 'media-source' || source.kind !== 'video') return null;
+
+    const reportedFps = nonNegativeNumber(source.framesPerSecond);
+    const frames = nonNegativeNumber(source.frames);
+    if (frames === null) return reportedFps;
+
+    // 换共享源时 SSRC 可能保持不变。按媒体源 ID 维护帧计数的差分基线。
+    const diff = this.#diff(`source:${String(source.id)}`, 0, frames, source.timestamp);
+    return reportedFps ?? diff.fps;
   }
 
   /**
@@ -179,6 +199,10 @@ export function formatBitrate(bps: number | null): string {
 
 function num(value: unknown): number {
   return typeof value === 'number' && Number.isFinite(value) ? value : 0;
+}
+
+function nonNegativeNumber(value: unknown): number | null {
+  return typeof value === 'number' && Number.isFinite(value) && value >= 0 ? value : null;
 }
 
 function str(value: unknown): string | null {

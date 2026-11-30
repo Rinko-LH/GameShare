@@ -176,6 +176,7 @@ export default function App() {
   /** 当前正在共享的源 id，用来在列表里标出「当前」；停止共享后由下面的 effect 统一清掉 */
   const [activeSourceId, setActiveSourceId] = useState<string | null>(null);
   const [stats, setStats] = useState<Record<string, LinkStats>>({});
+  const captureFrameSample = useRef<{ track: MediaStreamTrack; at: number; frames: number; fps: number | null } | null>(null);
   const [embeddedServer, setEmbeddedServer] = useState<EmbeddedServerStatus | null>(null);
   /** Cloudflare 模式创建房间时准备临时邀请网址。 */
   const [tunnel, setTunnel] = useState<TunnelStatus | null>(null);
@@ -718,6 +719,7 @@ export default function App() {
   useEffect(() => {
     if (!inRoom) {
       setStats({});
+      captureFrameSample.current = null;
       return;
     }
 
@@ -725,6 +727,20 @@ export default function App() {
     const tick = async (): Promise<void> => {
       const mesh = session.mesh;
       if (!mesh) return;
+      if (isTauri) {
+        const track = session.capture.track as (MediaStreamTrack & { stats?: { deliveredFrames?: number } }) | null;
+        const frames = track?.stats?.deliveredFrames;
+        if (track && typeof frames === 'number' && Number.isFinite(frames)) {
+          const at = performance.now();
+          const previous = captureFrameSample.current;
+          const fps = previous?.track === track && frames >= previous.frames && at > previous.at
+            ? Math.round((frames - previous.frames) * 1000 / (at - previous.at))
+            : null;
+          captureFrameSample.current = { track, at, frames, fps };
+        } else {
+          captureFrameSample.current = null;
+        }
+      }
       const next: Record<string, LinkStats> = {};
       await Promise.all(
         mesh.peerIds.map(async (peerId) => {
@@ -742,7 +758,7 @@ export default function App() {
       cancelled = true;
       clearInterval(timer);
     };
-  }, [inRoom, session, room?.peers.length]);
+  }, [inRoom, isTauri, session, room?.peers.length]);
 
   /* ---------------- 操作 ---------------- */
 
@@ -1473,10 +1489,38 @@ export default function App() {
 
   const copyLogReport = async (): Promise<void> => {
     setLogCopyStatus('copying');
+    const videoDiagnostics: string[] = [];
+    if (isTauri) {
+      const track = session.capture.track;
+      const capture = track?.getSettings();
+      if (capture) {
+        const sample = captureFrameSample.current;
+        const delivered = sample?.track === track ? sample?.fps : null;
+        videoDiagnostics.push(`Capture ${capture.displaySurface ?? 'unknown'} · ${capture.width ?? '?'}×${capture.height ?? '?'} · ` +
+          `track setting ${capture.frameRate ?? '?'} fps · delivered ${delivered ?? '?'} fps · requested send limit ${shareFps} fps`);
+      }
+      for (const [peerId, { inbound, outbound }] of Object.entries(stats)) {
+        if (capture && outbound?.framesEncoded) {
+          const limit = session.mesh?.getLink(peerId)?.readEncodingParams()?.maxFramerate;
+          const encoder = [outbound.codec, outbound.encoderImplementation].filter(Boolean).join(' / ') || 'unknown';
+          const efficient = outbound.powerEfficientEncoder === null ? '?' : String(outbound.powerEfficientEncoder);
+          videoDiagnostics.push(`Video to ${peerId} · encoder input ${outbound.sourceFramesPerSecond ?? '?'} fps · ` +
+            `encoded ${outbound.framesPerSecond} fps · sender limit ${limit ?? '?'} fps · ` +
+            `${outbound.frameWidth}×${outbound.frameHeight} · ${encoder} · power efficient ${efficient} · ` +
+            `limitation ${outbound.qualityLimitationReason}`);
+        }
+        if (remoteSharing[peerId] && inbound?.framesDecoded) {
+          videoDiagnostics.push(`Video from ${peerId} · decoded ${inbound.framesPerSecond} fps · ` +
+            `${inbound.frameWidth}×${inbound.frameHeight} · ${inbound.codec ?? 'unknown'}`);
+        }
+      }
+    }
     const report = [
       `GameShare${appVersion ? ` V${appVersion}` : ''} · ${t('log.report')}`,
       new Date().toISOString(),
       '',
+      ...videoDiagnostics,
+      ...(videoDiagnostics.length ? [''] : []),
       ...state.logs,
     ].join('\n');
     setLogCopyStatus(await writeClipboard(report) ? 'copied' : 'failed');

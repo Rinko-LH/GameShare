@@ -75,6 +75,11 @@ export interface VideoInbound {
 export interface VideoOutbound {
   framesEncoded: number;
   framesPerSecond: number;
+  /** WebRTC 发送端的视频输入帧率。未报告且无有效采样时为 null。 */
+  sourceFramesPerSecond: number | null;
+  /** 浏览器可选择省略这两项编码器信息。 */
+  encoderImplementation: string | null;
+  powerEfficientEncoder: boolean | null;
   bytesSent: number;
   bitrateBps: number | null;
   /** 编码受限原因：none / cpu / bandwidth / other */

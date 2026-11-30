@@ -7,6 +7,7 @@ $window.Text = $Title
 $window.Size = New-Object System.Drawing.Size(540, 340)
 $window.StartPosition = 'Manual'
 $window.Location = New-Object System.Drawing.Point(8, 8)
+$window.TopMost = $true
 $label = New-Object System.Windows.Forms.Label
 $label.Dock = 'Fill'
 $label.TextAlign = 'MiddleCenter'
@@ -14,7 +15,7 @@ $label.Font = New-Object System.Drawing.Font('Segoe UI', 28)
 $window.Controls.Add($label)
 $start = [Diagnostics.Stopwatch]::StartNew()
 $timer = New-Object System.Windows.Forms.Timer
-$timer.Interval = 33
+$timer.Interval = 16
 $timer.Add_Tick({
     $label.Text = 'GameShare Capture Fixture ' + $start.ElapsedMilliseconds
     $label.BackColor = [Drawing.Color]::FromArgb([int]($start.ElapsedMilliseconds % 210), 110, 215)
