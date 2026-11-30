@@ -143,6 +143,7 @@ const ZH = {
 
   /* 连接区 */
   'conn.roomSetup': '房间设置',
+  'conn.settingsLockedInRoom': '已入房。离开房间后可修改连接设置。',
   'conn.roomAction': '房间操作',
   'conn.join': '加入房间',
   'conn.nickname': '昵称（选填）',
@@ -509,6 +510,7 @@ const EN: Dict = {
   'audio.none.title': 'Share video only, no audio',
 
   'conn.roomSetup': 'Room setup',
+  'conn.settingsLockedInRoom': 'In a room. Leave to edit these connection settings.',
   'conn.roomAction': 'Room action',
   'conn.join': 'Join room',
   'conn.nickname': 'Nickname (optional)',

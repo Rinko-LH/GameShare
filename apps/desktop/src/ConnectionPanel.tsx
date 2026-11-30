@@ -16,8 +16,9 @@ const TAURI_SIGNALING_LABELS = {
 const TAURI_MEDIA_LABELS = {
   'internet-auto': 'conn.media.automaticShort',
   'selected-ip-experimental': 'conn.media.manualIp',
+  'local-auto': 'conn.media.local-auto',
 } as const;
-const TAURI_MEDIA_CHOICES = Object.keys(TAURI_MEDIA_LABELS) as (keyof typeof TAURI_MEDIA_LABELS)[];
+const TAURI_MEDIA_CHOICES = ['internet-auto', 'selected-ip-experimental'] as const;
 
 function RecommendationStar() {
   return <svg className="connection-recommendation-star" width="12" height="12" viewBox="0 0 16 16" aria-hidden="true" focusable="false">
@@ -63,15 +64,19 @@ export function ConnectionPanel(props: Props) {
   const formId = useId();
   const isTauri = window.gameShare?.runtime === 'tauri';
   const parsed = parseInvitation(invitation);
-  const locked = props.disabled || props.busy;
+  const locked = props.joined || props.disabled || props.busy;
   const joining = props.role === 'guest';
   const validInvite = joining && Boolean(parsed?.server && parsed.room && !parsed.error);
   const inherited = validInvite && Boolean(parsed?.config || parsed?.mode || parsed?.mediaPolicy);
   const simpleJoin = isTauri && joining;
   const legacyInvite = simpleJoin && validInvite && !inherited;
   const OptionGroup = isTauri ? 'fieldset' : 'div';
-  const NetworkGroup = simpleJoin ? 'div' : 'fieldset';
+  const showFullNetwork = props.joined || !simpleJoin;
+  const NetworkGroup = showFullNetwork ? 'fieldset' : 'div';
   const { signaling, mediaPolicy } = props.config;
+  const mediaChoices = props.joined && mediaPolicy === 'local-auto'
+    ? [...TAURI_MEDIA_CHOICES, mediaPolicy] as const
+    : TAURI_MEDIA_CHOICES;
   const selectedIp = mediaPolicy === 'selected-ip-experimental';
   const cloud = signaling === 'cloudflare';
   const addresses = [...new Set([...(props.server?.lanUrls ?? []), ...(props.server?.publicV4Urls ?? []), ...(props.server?.publicV6Urls ?? [])])];
@@ -125,20 +130,25 @@ export function ConnectionPanel(props: Props) {
     } finally { if (create) props.onCreatingRoom(false); props.onBusy(false); }
   }
 
-  if (props.joined) return null;
+  if (props.joined && !isTauri) return null;
 
   const refresh = () => void window.gameShare?.server.getStatus().then(props.onServer).catch(err => setError(ShareSession.describeError(err)));
   const mediaIpLabel = t(isTauri ? 'conn.localIpAddress' : 'conn.mediaIp');
+  const mediaAddresses = props.server?.mediaAddresses ?? [];
   const mediaIpFields = (
     <>
-      <label className="ip-connect__field">{(!isTauri || joining) && <span>{mediaIpLabel}</span>}
-        <select data-media-ip className="field__input field__input--compact media-ip-select" value={props.mediaIp} disabled={locked} aria-label={isTauri ? mediaIpLabel : undefined} aria-describedby={`${formId}-media-hint`} onChange={event => props.onMediaIp(event.target.value)}>
+      <label className="ip-connect__field">{(!isTauri || joining || props.joined) && <span>{mediaIpLabel}</span>}
+        <select data-media-ip className="field__input field__input--compact media-ip-select" value={props.mediaIp} disabled={locked} aria-label={isTauri ? mediaIpLabel : undefined} aria-describedby={props.joined ? undefined : `${formId}-media-hint`} onChange={event => props.onMediaIp(event.target.value)}>
           <option value="" disabled={isTauri}>{t(isTauri ? 'conn.chooseIpAddress' : 'conn.chooseMediaIp')}</option>
-          {(props.server?.mediaAddresses ?? []).map(item => <option key={`${item.interfaceName}/${item.address}`} value={item.address}>{item.interfaceName} · {item.address} ({item.family})</option>)}
+          {mediaAddresses.map(item => <option key={`${item.interfaceName}/${item.address}`} value={item.address}>{item.interfaceName} · {item.address} ({item.family})</option>)}
+          {props.joined && props.mediaIp && !mediaAddresses.some(item => item.address === props.mediaIp) &&
+            <option value={props.mediaIp}>{props.mediaIp}</option>}
         </select>
       </label>
-      <p id={`${formId}-media-hint`} className="hint">{t(isTauri ? 'conn.mediaIpVirtualLanHint' : 'conn.mediaIpHint')}</p>
-      <button className="btn btn--tiny" type="button" disabled={locked} onClick={refresh}>{t(isTauri ? 'conn.refreshIpAddresses' : 'conn.refreshMediaIp')}</button>
+      {!props.joined && <>
+        <p id={`${formId}-media-hint`} className="hint">{t(isTauri ? 'conn.mediaIpVirtualLanHint' : 'conn.mediaIpHint')}</p>
+        <button className="btn btn--tiny" type="button" disabled={locked} onClick={refresh}>{t(isTauri ? 'conn.refreshIpAddresses' : 'conn.refreshMediaIp')}</button>
+      </>}
     </>
   );
   const manualAddressFields = (
@@ -153,8 +163,8 @@ export function ConnectionPanel(props: Props) {
   );
   const networkSettings = (
     <NetworkGroup className="connection-network">
-      {!simpleJoin && <legend>{t('conn.network')}</legend>}
-      {!simpleJoin && <OptionGroup className="connection-option">
+      {showFullNetwork && <legend>{t('conn.network')}</legend>}
+      {showFullNetwork && <OptionGroup className="connection-option">
         {isTauri ? <>
           <legend id={`${formId}-signaling-title`}>{t('conn.signaling.roomConnection')}</legend>
           <div className="settings-options settings-options--three segmented-control" role="group" aria-labelledby={`${formId}-signaling-title`}>
@@ -173,7 +183,7 @@ export function ConnectionPanel(props: Props) {
             {SIGNALING_METHODS.map(({ value }) => <option key={value} value={value}>{t(`conn.signaling.${value}`)}</option>)}
           </select>
         </label>}
-        {!joining && !cloud && <>
+        {!props.joined && !joining && !cloud && <>
           <RoomAddressField source={signaling === 'external' ? 'external' : 'local'} addresses={addresses} value={props.inviteAddress} onChange={props.onInviteAddress} disabled={locked} hideLocalLabel={isTauri} externalHint={isTauri ? t('conn.publicForwardingHint') : undefined} />
           {signaling === 'ip' && <button className="btn btn--tiny" type="button" disabled={locked} onClick={refresh}>{t('ip.refresh')}</button>}
         </>}
@@ -181,8 +191,8 @@ export function ConnectionPanel(props: Props) {
       <OptionGroup className="connection-option">
         {isTauri ? <>
           <legend id={`${formId}-media-title`}>{t('conn.media.streamConnection')}</legend>
-          <div className="settings-options segmented-control connection-media-options" role="group" aria-labelledby={`${formId}-media-title`}>
-            {TAURI_MEDIA_CHOICES.map(value => (
+          <div className={`settings-options segmented-control connection-media-options${mediaChoices.length === 3 ? ' settings-options--three' : ''}`} role="group" aria-labelledby={`${formId}-media-title`}>
+            {mediaChoices.map(value => (
               <button key={value} type="button" className="btn" data-media-policy={value} aria-pressed={mediaPolicy === value}
                 aria-label={value === 'internet-auto' ? fmt('conn.recommendedOption', { option: t(TAURI_MEDIA_LABELS[value]) }) : undefined}
                 title={value === 'internet-auto' ? t('conn.recommended') : undefined}
@@ -203,7 +213,10 @@ export function ConnectionPanel(props: Props) {
   );
 
   return <section className="panel panel--tight connection-panel">
-    <form className="connection-config-form" aria-label={t('conn.roomSetup')} aria-busy={props.busy} onSubmit={event => { event.preventDefault(); void connect(); }}>
+    <form className="connection-config-form" data-joined={props.joined || undefined}
+      aria-label={t('conn.roomSetup')} aria-describedby={props.joined ? `${formId}-locked` : undefined}
+      aria-busy={props.busy} onSubmit={event => { event.preventDefault(); void connect(); }}>
+      {props.joined && <p id={`${formId}-locked`} className="hint hint--dim">{t('conn.settingsLockedInRoom')}</p>}
       <fieldset className="connection-roles" aria-label={t('conn.roomAction')} disabled={locked}>
         <label>
           <input type="radio" name="connection-role" value="host" checked={!joining} onChange={() => { props.onRoleChange('host'); setError(null); }} />
@@ -217,7 +230,7 @@ export function ConnectionPanel(props: Props) {
       <label className="ip-connect__field"><span>{t('conn.nickname')}</span>
         <input name="nickname" className="field__input field__input--compact" value={props.nickname} onChange={event => props.onNickname(event.target.value)} maxLength={16} disabled={locked} />
       </label>
-      {joining && <>
+      {joining && !props.joined && <>
         <label className="ip-connect__field"><span>{t('conn.invitation')}</span>
           <textarea
             data-invitation className="field__input" value={invitation} disabled={locked}
@@ -249,11 +262,11 @@ export function ConnectionPanel(props: Props) {
         </details>}
         {simpleJoin && inherited && selectedIp && <div className="connection-option">{mediaIpFields}</div>}
       </>}
-      {!simpleJoin && networkSettings}
-      {shownError && <p id={`${formId}-error`} className="hint hint--warn connection-error" role="alert">{shownError}</p>}
-      <button className="btn btn--primary connection-submit" type="submit" disabled={locked || (selectedIp && !props.mediaIp) || (joining && (Boolean(invitationError) || (!invitation.trim() && !address.trim())))}>
+      {showFullNetwork && networkSettings}
+      {!props.joined && shownError && <p id={`${formId}-error`} className="hint hint--warn connection-error" role="alert">{shownError}</p>}
+      {!props.joined && <button className="btn btn--primary connection-submit" type="submit" disabled={locked || (selectedIp && !props.mediaIp) || (joining && (Boolean(invitationError) || (!invitation.trim() && !address.trim())))}>
         {t(props.busy ? 'ip.connecting' : simpleJoin ? 'conn.join' : joining ? 'ip.connect' : 'room.create')}
-      </button>
+      </button>}
     </form>
   </section>;
 }

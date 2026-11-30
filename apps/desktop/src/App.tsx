@@ -425,6 +425,9 @@ export default function App() {
     if (!inviteAddress) return null;
     try { return normalizeSignalingAddress(inviteAddress); } catch { return null; }
   })();
+  const roomSignalingAddress = room?.self.isHost
+    ? validInviteAddress ?? (isTauri ? session.serverUrl : null)
+    : room && isTauri ? session.serverUrl : null;
   const inviteNeedsAttention = inRoom && connectionRole === 'host' && !validInviteAddress;
   const cloudInvite = connectionConfig.signaling === 'cloudflare';
   const inviteCanRetry = cloudInvite && (tunnel?.state === 'failed' || tunnel?.state === 'stopped');
@@ -635,7 +638,7 @@ export default function App() {
    */
   const [inviteCopyStatus, setInviteCopyStatus] = useState<'copied' | 'failed' | null>(null);
   const [signalingCopy, setSignalingCopy] = useState<{ roomCode: string; address: string; ok: boolean } | null>(null);
-  const signalingCopyStatus = signalingCopy && signalingCopy.roomCode === room?.roomCode && signalingCopy.address === validInviteAddress
+  const signalingCopyStatus = signalingCopy && signalingCopy.roomCode === room?.roomCode && signalingCopy.address === roomSignalingAddress
     ? (signalingCopy.ok ? 'room.copied' : 'room.copyFailed') : null;
   const copiedTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
   useEffect(
@@ -1479,14 +1482,6 @@ export default function App() {
     setLogCopyStatus(await writeClipboard(report) ? 'copied' : 'failed');
   };
 
-  const leaveRoomButton = (
-    <button type="button"
-      className={`btn btn--tiny room-panel__leave ${compactRoomPanel ? 'btn--danger' : 'btn--ghost'}`}
-      onClick={() => void run(() => session.leaveRoom())} disabled={busy}>
-      {t('room.leave')}
-    </button>
-  );
-
   return (
     <div className={`app${isTauri ? ' app--tauri' : ''}${isFloat ? ' app--tiles' : ''}`}>
       {/*
@@ -1696,15 +1691,6 @@ export default function App() {
             </label>
           </section>}
 
-          <div id="sidebar-page-room" className="sidebar-page" role="tabpanel" aria-labelledby="sidebar-tab-room" hidden={sidePage !== 'room'}>
-          <ConnectionPanel config={connectionConfig} onConfig={changeConnectionConfig} mediaIp={selectedMediaIp} onMediaIp={setSelectedMediaIp} initialInvitation={pendingInvitation} onInvitation={readInvitationSelection} role={connectionRole} onRoleChange={changeConnectionRole} connectionError={connectionError ?? connection.detail} onConnectionError={setConnectionError} onCreatingRoom={setCreatingRoom} session={session} nickname={nickname} onNickname={setNickname} disabled={connection.state === 'connecting'}
-            joined={inRoom} busy={busy || tunnelBusy} server={embeddedServer} tunnel={tunnel} inviteAddress={inviteAddress}
-            onInviteAddress={setSelectedInviteAddress} onServerUrl={setServerUrl} onBusy={setBusy} onServer={setEmbeddedServer} onTunnel={setTunnel} onJoinInvitation={joinModeInvitation} />
-          {!inRoom && tunnel?.enabled && (tunnel.state === 'starting' || tunnel.state === 'running') && <button type="button" className="btn btn--ghost" disabled={busy || tunnelBusy} onClick={() => void handleToggleTunnel(false)}>
-            {t('room.closeInvite')}
-          </button>}
-          </div>
-
           {room && <section className="panel room-panel" aria-labelledby="active-room-title">
             <div className="room-panel__header">
               <h2 id="active-room-title">{t('room.title')} <span className="roomcode__value">{room.roomCode}</span></h2>
@@ -1713,23 +1699,26 @@ export default function App() {
                 <button type="button" className="btn btn--tiny" onClick={() => void copyInvite()} disabled={!validInviteAddress || !connected} title={t('room.copyInviteTitle')}>
                   {t(inviteCopyStatus === 'copied' ? 'room.copied' : inviteCopyStatus === 'failed' ? 'room.copyFailed' : 'room.copyInvite')}
                 </button>
-                {compactRoomPanel && leaveRoomButton}
+                <button type="button" className="btn btn--tiny btn--danger room-panel__leave"
+                  onClick={() => void run(() => session.leaveRoom())} disabled={busy}>
+                  {t('room.leave')}
+                </button>
               </div>
             </div>
 
-            {!compactRoomPanel && room.self.isHost && validInviteAddress && <div className="room-signaling" role="group" aria-label={t('room.signalingAddress')}>
+            {!compactRoomPanel && roomSignalingAddress && <div className="room-signaling" role="group" aria-label={t('room.signalingAddress')}>
               <div className="room-signaling__heading">
                 <span className="hint">{t('room.signalingAddress')}</span>
-                <a data-check-signaling-address href={new URL('/health', validInviteAddress).href} target="_blank" rel="noreferrer">
+                <a data-check-signaling-address href={new URL('/health', roomSignalingAddress).href} target="_blank" rel="noreferrer">
                   {t('room.checkSignalingAddress')}
                 </a>
               </div>
               <div className="room-signaling__address-row">
-                <span className="room-signaling__address">{validInviteAddress}</span>
+                <span className="room-signaling__address">{roomSignalingAddress}</span>
                 <button data-copy-signaling-address type="button" className="room-signaling__copy"
                   aria-label={t('room.copySignalingAddress')} title={t('room.copySignalingAddress')} onClick={async () => {
-                  const ok = await writeClipboard(validInviteAddress);
-                  setSignalingCopy({ roomCode: room.roomCode, address: validInviteAddress, ok });
+                  const ok = await writeClipboard(roomSignalingAddress);
+                  setSignalingCopy({ roomCode: room.roomCode, address: roomSignalingAddress, ok });
                 }}>
                   <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
                     <rect x="8" y="8" width="13" height="13" rx="2" />
@@ -1740,7 +1729,7 @@ export default function App() {
               </div>
             </div>}
 
-            {!compactRoomPanel && <div className="room-panel__members">
+            {!compactRoomPanel && (
               <ul className="members">
                 {members.map((peer) => {
                   const isSelf = peer.peerId === room.self.peerId;
@@ -1765,10 +1754,18 @@ export default function App() {
                   );
                 })}
               </ul>
-              {leaveRoomButton}
-            </div>}
+            )}
             {!compactRoomPanel && roomConnectionError && <p className="hint hint--warn" role="alert">{roomConnectionError}</p>}
           </section>}
+
+          <div id="sidebar-page-room" className="sidebar-page" role="tabpanel" aria-labelledby="sidebar-tab-room" hidden={sidePage !== 'room'}>
+            <ConnectionPanel config={connectionConfig} onConfig={changeConnectionConfig} mediaIp={selectedMediaIp} onMediaIp={setSelectedMediaIp} initialInvitation={pendingInvitation} onInvitation={readInvitationSelection} role={connectionRole} onRoleChange={changeConnectionRole} connectionError={connectionError ?? connection.detail} onConnectionError={setConnectionError} onCreatingRoom={setCreatingRoom} session={session} nickname={nickname} onNickname={setNickname} disabled={connection.state === 'connecting'}
+              joined={inRoom} busy={busy || tunnelBusy} server={embeddedServer} tunnel={tunnel} inviteAddress={inviteAddress}
+              onInviteAddress={setSelectedInviteAddress} onServerUrl={setServerUrl} onBusy={setBusy} onServer={setEmbeddedServer} onTunnel={setTunnel} onJoinInvitation={joinModeInvitation} />
+            {!inRoom && tunnel?.enabled && (tunnel.state === 'starting' || tunnel.state === 'running') && <button type="button" className="btn btn--ghost" disabled={busy || tunnelBusy} onClick={() => void handleToggleTunnel(false)}>
+              {t('room.closeInvite')}
+            </button>}
+          </div>
 
           <div id="sidebar-page-share" className="sidebar-page" role="tabpanel" aria-labelledby="sidebar-tab-share" hidden={sidePage !== 'share'}>
             <section className="panel panel--tight share-panel" aria-labelledby="share-panel-title">

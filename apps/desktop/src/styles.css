@@ -113,6 +113,33 @@
 .connection-invite-status:empty { position: absolute; }
 .connection-config-form > .connection-error { margin: 0; overflow-wrap: anywhere; }
 .connection-config-form > .connection-submit { min-height: 40px; }
+.connection-config-form[data-joined] {
+  --accent: var(--text-dim);
+  --segment-highlight: var(--bg-panel);
+  padding: 8px;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  background: var(--bg-input);
+}
+.connection-config-form[data-joined] .connection-roles:disabled label,
+.connection-config-form[data-joined] .field__input:disabled,
+.connection-config-form[data-joined] .settings-options > .btn:disabled {
+  opacity: 1;
+}
+.connection-config-form[data-joined] .connection-roles:disabled label,
+.connection-config-form[data-joined] .field__input:disabled {
+  border-color: var(--border);
+  background: var(--bg-input);
+  color: var(--text-dim);
+}
+.connection-config-form[data-joined] .connection-roles:disabled label:has(input:checked) {
+  border-color: var(--border-strong);
+  background: var(--bg-panel);
+  color: var(--text);
+}
+.connection-config-form[data-joined] .settings-options > .btn[aria-pressed="true"]:disabled {
+  color: var(--text);
+}
 
 @media (min-width: 681px) and (max-height: 540px) {
   .panel.connection-panel { padding-bottom: 5px; }
@@ -1146,7 +1173,6 @@ body {
 .room-panel__header h2 { white-space: nowrap; }
 .room-panel__online { flex: 1 0 auto; }
 .room-panel__actions { display: flex; gap: 6px; margin-inline-start: auto; }
-.room-panel__members { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: start; gap: 8px; }
 
 /* Tauri 侧栏按操作层级分配高度。 */
 .app--tauri .app__side {
@@ -1167,8 +1193,7 @@ body {
   padding-block: 3px;
 }
 .app--tauri .app__side .room-panel { padding-block: 8px; }
-.app--tauri .app__side .room-panel__actions > .btn,
-.app--tauri .app__side .room-panel__leave { min-height: var(--sidebar-option-height); }
+.app--tauri .app__side .room-panel__actions > .btn { min-height: var(--sidebar-option-height); }
 
 .app--tauri .app__side .connection-panel { padding-bottom: 8px; }
 .app--tauri .app__side .connection-config-form { gap: 10px; }
@@ -1250,7 +1275,13 @@ body {
   color: var(--accent);
 }
 
-.room-signaling { display: grid; gap: 2px; }
+.room-signaling {
+  display: grid;
+  gap: 2px;
+  padding: 6px 8px;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+}
 .room-signaling__heading { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 8px; font-size: 12px; }
 .room-signaling__heading a { color: var(--accent); }
 .room-signaling__address-row { display: flex; align-items: center; gap: 4px; }

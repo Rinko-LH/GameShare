@@ -274,7 +274,13 @@ try {
     throw error;
   }
   assert.match(room, /^[A-Z2-9]{6}$/);
-  assert.equal(await hostEval('document.querySelector(".connection-config-form")'), null, 'Room setup must be hidden after joining');
+  const roomStrategiesLocked = `(() => {
+    const form = document.querySelector('.connection-config-form[data-joined]');
+    const strategies = [...(form?.querySelectorAll('[data-signaling], [data-media-policy]') ?? [])];
+    return !!form?.getClientRects().length && strategies.length > 0 && strategies.every(button => button.disabled);
+  })()`;
+  await click(hostEval, '#sidebar-tab-room');
+  await until(() => hostEval(roomStrategiesLocked), 'the host can see the locked room connection settings');
   const status = await hostEval('window.gameShare.server.getStatus()');
   assert.equal(status.state, 'running', 'Test must use the Rust signaling server');
   const health = await (await fetch(status.localUrl + '/health')).json();
@@ -358,7 +364,11 @@ try {
     }
     await until(() => guest.evaluate(`document.querySelector('.roomcode__value')?.textContent.trim() === ${JSON.stringify(room)}`), `guest ${i} joined room`);
     if (!legacy) {
-      assert.equal(await guest.evaluate('Boolean(document.querySelector("[data-copy-signaling-address]"))'), false);
+      await click(guest.evaluate, '#sidebar-tab-room');
+      await until(() => guest.evaluate(roomStrategiesLocked), 'the guest can see the locked room connection settings');
+      assert.equal(await guest.evaluate(`document.querySelector('.room-signaling__address')?.textContent`), address);
+      assert.equal(await guest.evaluate(`document.querySelector('[data-check-signaling-address]')?.href`), new URL('/health', address).href);
+      await click(guest.evaluate, '#sidebar-tab-share');
       assert.equal(await guest.evaluate('localStorage.getItem("gs.connectionConfig")'), savedConfig);
       await until(() => guest.evaluate(`Boolean(document.querySelector('.share-viewer__roster .tag--host')?.closest('[data-viewer-peer]')
         ?.querySelector('.tag--link-connected'))`), 'the viewer member label shows the host and their connection state');
