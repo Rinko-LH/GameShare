@@ -1,5 +1,6 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
+mod diagnostic_clipboard;
 mod process_audio;
 mod signaling;
 mod tunnel;
@@ -189,6 +190,7 @@ fn main() {
             control_window,
             is_maximized,
             app_info,
+            diagnostic_clipboard::copy_diagnostic_file,
             webview_permission::set_microphone_permission,
             signaling::set_signaling,
             signaling::signaling_status,

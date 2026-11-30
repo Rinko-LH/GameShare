@@ -244,7 +244,7 @@ export default function App() {
   }, [exitStageFullscreen, isTauri, session, stageFullscreen]);
 
   const logDialog = useRef<HTMLDialogElement>(null);
-  const [logCopyStatus, setLogCopyStatus] = useState<'copying' | 'copied' | 'failed'>();
+  const [logCopyStatus, setLogCopyStatus] = useState<'copying' | 'copied' | 'copiedFile' | 'failed'>();
   const [sidePage, setSidePage] = useState<'room' | 'share'>('room');
   const bodyRef = useRef<HTMLElement>(null);
   const sidebarContentRef = useRef<HTMLDivElement>(null);
@@ -1487,7 +1487,7 @@ export default function App() {
     };
   }, []);
 
-  const copyLogReport = async (): Promise<void> => {
+  const copyLogReport = async (format: 'text' | 'file'): Promise<void> => {
     setLogCopyStatus('copying');
     const videoDiagnostics: string[] = [];
     if (isTauri) {
@@ -1515,15 +1515,27 @@ export default function App() {
         }
       }
     }
+    const now = new Date();
+    const offsetMinutes = -now.getTimezoneOffset();
+    const localTime = new Date(now.getTime() + offsetMinutes * 60_000).toISOString().slice(0, -1);
+    const offsetHours = String(Math.floor(Math.abs(offsetMinutes) / 60)).padStart(2, '0');
+    const offsetRemainder = String(Math.abs(offsetMinutes) % 60).padStart(2, '0');
+    const utcOffset = `${offsetMinutes < 0 ? '-' : '+'}${offsetHours}:${offsetRemainder}`;
     const report = [
       `GameShare${appVersion ? ` V${appVersion}` : ''} · ${t('log.report')}`,
-      new Date().toISOString(),
+      `${localTime.replace('T', ' ')} UTC${utcOffset}`,
       '',
       ...videoDiagnostics,
       ...(videoDiagnostics.length ? [''] : []),
       ...state.logs,
     ].join('\n');
-    setLogCopyStatus(await writeClipboard(report) ? 'copied' : 'failed');
+    if (format === 'file') {
+      const timestamp = localTime.slice(0, 19).replace('T', '_').replaceAll(':', '-');
+      const copied = await window.gameShare?.clipboard.writeDiagnosticFile?.(report, timestamp);
+      setLogCopyStatus(copied ? 'copiedFile' : 'failed');
+    } else {
+      setLogCopyStatus(await writeClipboard(report) ? 'copied' : 'failed');
+    }
   };
 
   return (
@@ -1674,11 +1686,21 @@ export default function App() {
       <dialog ref={logDialog} className="log-dialog" aria-labelledby="log-dialog-title">
         <div className="log-dialog__header">
           <h2 id="log-dialog-title">{t('log.title')}</h2>
+          {window.gameShare?.clipboard.writeDiagnosticFile && (
+            <button
+              type="button"
+              className="btn btn--tiny"
+              disabled={state.logs.length === 0 || logCopyStatus === 'copying'}
+              onClick={() => void copyLogReport('file')}
+            >
+              {t('log.copyFile')}
+            </button>
+          )}
           <button
             type="button"
             className="btn btn--tiny"
             disabled={state.logs.length === 0 || logCopyStatus === 'copying'}
-            onClick={() => void copyLogReport()}
+            onClick={() => void copyLogReport('text')}
           >
             {t('log.copyReport')}
           </button>
@@ -1697,6 +1719,7 @@ export default function App() {
         </div>
         <p role="status" className={`hint${logCopyStatus === 'failed' ? ' hint--warn' : ''}`}>
           {logCopyStatus === 'copied' && t('log.copied')}
+          {logCopyStatus === 'copiedFile' && t('log.copiedFile')}
           {logCopyStatus === 'failed' && t('log.copyFailed')}
         </p>
       </dialog>

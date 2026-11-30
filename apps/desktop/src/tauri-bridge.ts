@@ -54,6 +54,10 @@ export async function installTauriBridge(): Promise<void> {
         try { await navigator.clipboard.writeText(value); return true; }
         catch { return false; }
       },
+      async writeDiagnosticFile(report, timestamp) {
+        try { await native('copy_diagnostic_file', { report, timestamp }); return true; }
+        catch { return false; }
+      },
     },
     windowMode: tiles.windowMode,
     floatTiles: tiles.api,

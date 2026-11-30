@@ -548,7 +548,7 @@ async function checkClient() {
 
         await guest.evaluate('window.gameShare.clipboard.writeText = async text => { window.__captureReport = text; return true; }');
         await clickText(guest.evaluate, '诊断日志');
-        await clickText(guest.evaluate, '复制诊断报告');
+        await clickText(guest.evaluate, '仅复制文本');
         const report = await until(() => guest.evaluate('window.__captureReport'), 'copy capture diagnostics');
         assert.match(report, /Capture window .*track setting 30 fps .*delivered (?:\d+|\?) fps/);
         assert.match(report, /Video to .*encoder input \d+ fps .*encoded \d+ fps .*sender limit 30 fps/);

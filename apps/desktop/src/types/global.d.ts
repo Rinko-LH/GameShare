@@ -276,6 +276,7 @@ export interface GameShareApi {
    */
   clipboard: {
     writeText(text: string): Promise<boolean>;
+    writeDiagnosticFile?(report: string, timestamp: string): Promise<boolean>;
   };
   capture?: {
     listSources(): Promise<CaptureSourceInfo[]>;

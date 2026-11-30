@@ -310,8 +310,10 @@ const ZH = {
   'log.title': '诊断日志',
   'log.empty': '暂无日志',
   'log.report': '诊断报告',
-  'log.copyReport': '复制诊断报告',
+  'log.copyReport': '仅复制文本',
+  'log.copyFile': '复制诊断 txt 文件',
   'log.copied': '诊断报告已复制',
+  'log.copiedFile': 'TXT 文件已复制，可在支持文件粘贴的聊天窗口按 Ctrl+V。',
   'log.copyFailed': '复制失败，请重试。',
 
   /* 侧栏 resizer */
@@ -669,8 +671,10 @@ const EN: Dict = {
   'log.title': 'Diagnostic Logs',
   'log.empty': 'No logs yet',
   'log.report': 'Diagnostic report',
-  'log.copyReport': 'Copy diagnostic report',
+  'log.copyReport': 'Copy text only',
+  'log.copyFile': 'Copy diagnostic TXT file',
   'log.copied': 'Diagnostic report copied',
+  'log.copiedFile': 'TXT file copied. Press Ctrl+V in a chat that supports pasting files.',
   'log.copyFailed': 'Copy failed. Try again.',
 
   'sidebar.controls': 'Controls',
