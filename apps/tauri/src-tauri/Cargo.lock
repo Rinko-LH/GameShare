@@ -1123,7 +1123,7 @@ dependencies = [
 
 [[package]]
 name = "gameshare-tauri"
-version = "1.7.3"
+version = "1.7.4-beta.2"
 dependencies = [
  "axum",
  "cc",

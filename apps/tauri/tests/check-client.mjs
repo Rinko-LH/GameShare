@@ -18,8 +18,9 @@ const profiles = path.resolve(import.meta.dirname, '../../../.cache/tauri-client
 mkdirSync(profiles, { recursive: true });
 const apps = [];
 const sockets = [];
-const captureTitle = process.argv.includes('--window-capture') ? `GS-Capture-${randomUUID()}` : '';
-const autoSelectTestWindow = process.argv.includes('--auto-select-test-window');
+const testHardwareEncoding = process.argv.includes('--hardware-encoding');
+const captureTitle = testHardwareEncoding || process.argv.includes('--window-capture') ? `GS-Capture-${randomUUID()}` : '';
+const autoSelectTestWindow = testHardwareEncoding || process.argv.includes('--auto-select-test-window');
 let captureProcess;
 let nextCommand = 0;
 let stopping = false;
@@ -193,11 +194,12 @@ async function screenshot(evaluate, name) {
 }
 
 let observer;
-try {
+async function checkClient() {
   if (captureTitle) {
     captureProcess = spawn('powershell.exe', [
       '-NoProfile', '-STA', '-ExecutionPolicy', 'Bypass',
       '-File', path.join(import.meta.dirname, 'capture-window.ps1'), '-Title', captureTitle,
+      ...(testHardwareEncoding ? ['-Width', '1280', '-Height', '720'] : []),
     ], { stdio: 'ignore' });
   }
   const host = await launch('host');
@@ -352,7 +354,7 @@ try {
   const guests = [];
   let firstPeerId;
   let secondPeerId;
-  for (let i = 1; i <= 3; i += 1) {
+  for (let i = 1; i <= (testHardwareEncoding ? 1 : 3); i += 1) {
     const legacy = i === 3 && Boolean(electronExe);
     const guest = await launch(`guest-${i}`, legacy);
     guests.push(guest);
@@ -514,6 +516,8 @@ try {
             if (!out) return null;
             return { time: out.timestamp, delivered: track.stats?.deliveredFrames,
               input: stats.get(out.mediaSourceId)?.frames, encoded: out.framesEncoded,
+              codec: stats.get(out.codecId)?.mimeType, encoder: out.encoderImplementation,
+              hardware: out.powerEfficientEncoder,
               limit: sender.getParameters().encodings[0]?.maxFramerate, reason: out.qualityLimitationReason };
           })()`),
           hostEval(`window.__inboundVideo(${video}?.srcObject?.getVideoTracks()[0])`),
@@ -533,6 +537,14 @@ try {
         assert.equal(measured.senderLimit, 30, JSON.stringify(measured));
         assert.ok(measured.decoded >= 24, JSON.stringify(measured));
         console.log('PASS: measured 30 fps window share', measured);
+        if (testHardwareEncoding) {
+          const { codec, encoder, hardware } = end[0];
+          const encoding = JSON.stringify({ codec, encoder, hardware });
+          assert.equal(codec, 'video/H264', encoding);
+          assert.equal(hardware, true, encoding);
+          assert.ok(encoder, encoding);
+          console.log('PASS: actual WebRTC hardware encoding', encoding);
+        }
 
         await guest.evaluate('window.gameShare.clipboard.writeText = async text => { window.__captureReport = text; return true; }');
         await clickText(guest.evaluate, '诊断日志');
@@ -555,6 +567,8 @@ try {
       await until(() => guest.evaluate(`${query(`.share-viewer__grid ${previewVideo}`)}?.videoWidth > 0`), 'local preview remains visible in grid layout');
     }
   }
+  if (testHardwareEncoding) return;
+
   console.log('PASS: Rust server, room creation, GS3 invitation and three remote senders');
   if (electronExe) console.log('PASS: Electron 1.6.2 joined the Tauri room and sent video');
   const secondPeer = peerSelector(secondPeerId);
@@ -811,6 +825,10 @@ try {
     assert.equal(stopped.url, null);
     console.log('PASS: disabling local signaling closed the Cloudflare tunnel');
   }
+}
+
+try {
+  await checkClient();
 } finally {
   stopping = true;
   observer?.disconnect();

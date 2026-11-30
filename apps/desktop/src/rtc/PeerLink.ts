@@ -17,6 +17,7 @@ import {
 import type { IceServerConfig } from '@game-share/shared';
 
 import { PeerStats } from './stats';
+import { getHardwareVideoCodecPreferences } from './video-codec-preferences';
 import {
   emptyLocalTracks,
   emptyRemoteTracks,
@@ -312,6 +313,8 @@ export class PeerLink {
   #stuckTimer: ReturnType<typeof setTimeout> | null = null;
   /** 保证「挂轨道 → 生成 offer」不会抢跑，否则会协商出单向 m-line */
   #pendingTrackApply: Promise<void> = Promise.resolve();
+  #videoCodecPreferences = getHardwareVideoCodecPreferences();
+  #preferredVideoTransceiver: RTCRtpTransceiver | null = null;
   #closed = false;
   #selectedMediaIp: string | null;
   #mediaIpTimer: ReturnType<typeof setInterval> | null = null;
@@ -1033,15 +1036,28 @@ export class PeerLink {
 
   /* ---------------- 协商（perfect negotiation） ---------------- */
 
+  #applyVideoCodecPreferences(codecs: RTCRtpCodec[] | undefined): void {
+    const video = this.#transceivers.get('video');
+    if (!codecs?.length || !video?.setCodecPreferences || video === this.#preferredVideoTransceiver) return;
+    this.#preferredVideoTransceiver = video;
+    try {
+      video.setCodecPreferences(codecs);
+    } catch (error) {
+      this.#log(`设置硬件视频编码优先级失败 → ${this.remotePeerId}：${String(error)}`);
+    }
+  }
+
   async #negotiate(): Promise<void> {
     if (this.#closed) return;
     try {
       // 必须等挂轨结果落定再生成 offer / answer，
       // 否则会协商出与真实意图不符的方向（见文件头注释）。
       await this.#pendingTrackApply;
+      const codecs = await this.#videoCodecPreferences;
       if (this.#closed || this.#makingOffer || this.pc.signalingState !== 'stable') return;
 
       for (const role of TRACK_ROLES) this.#syncDirection(role);
+      this.#applyVideoCodecPreferences(codecs);
       this.#makingOffer = true;
       await this.pc.setLocalDescription();
       if (this.#closed) return;
@@ -1102,6 +1118,9 @@ export class PeerLink {
         this.#syncDirection(role);
       }
 
+      const codecs = await this.#videoCodecPreferences;
+      if (this.#closed) return;
+      this.#applyVideoCodecPreferences(codecs);
       await this.pc.setLocalDescription();
       if (this.#closed) return;
       const answer = this.pc.localDescription?.sdp ? restrictMediaSdp(this.pc.localDescription.sdp, this.#selectedMediaIp) : undefined;

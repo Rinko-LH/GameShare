@@ -1,10 +1,10 @@
-param([string]$Title)
+param([string]$Title, [int]$Width = 540, [int]$Height = 340)
 
 Add-Type -AssemblyName System.Windows.Forms
 Add-Type -AssemblyName System.Drawing
 $window = New-Object System.Windows.Forms.Form
 $window.Text = $Title
-$window.Size = New-Object System.Drawing.Size(540, 340)
+$window.Size = New-Object System.Drawing.Size($Width, $Height)
 $window.StartPosition = 'Manual'
 $window.Location = New-Object System.Drawing.Point(8, 8)
 $window.TopMost = $true

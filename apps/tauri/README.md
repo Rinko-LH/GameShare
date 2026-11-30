@@ -35,6 +35,7 @@ node apps/tauri/tests/check-client.mjs .cache/tauri-target/x86_64-pc-windows-msv
 | --- | --- |
 | `--window-capture` | 用真实窗口替代第一路测试源。按终端提示在 WebView2 共享面板中手动选择测试窗口。 |
 | `--auto-select-test-window` | 与 `--window-capture` 一起使用，由测试 WebView2 按唯一标题自动选择测试窗口。 |
+| `--hardware-encoding` | 启动两个客户端，自动共享动态测试窗口，检查接收帧率、H.264 和 `powerEfficientEncoder`。需要支持 WebRTC H.264 硬编的显卡及驱动。 |
 | `--cloudflare` | 临时创建公网入口，验证邀请、入房和关闭隧道。需要匹配的 `cloudflared.exe`。 |
 | `"--electron=<旧版 GameShare.exe 的路径>"` | 用 Electron 替代第三个发送者验证旧客户端互通。 |
 | `--screenshots` | 将测试画面写入 `.cache/tauri-client-check/` 下本次测试的目录。 |
