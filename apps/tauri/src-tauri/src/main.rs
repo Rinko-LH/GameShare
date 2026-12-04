@@ -1,6 +1,7 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
 mod diagnostic_clipboard;
+mod float_tile_size;
 mod process_audio;
 mod signaling;
 mod tunnel;
@@ -73,7 +74,7 @@ async fn open_tile(
             title.chars().take(48).collect::<String>()
         ))
         .inner_size(360.0, 225.0)
-        .min_inner_size(220.0, 145.0)
+        .min_inner_size(float_tile_size::MIN_WIDTH, float_tile_size::MIN_HEIGHT)
         .decorations(false)
         .shadow(false)
         .transparent(true)
@@ -188,6 +189,7 @@ fn main() {
         .invoke_handler(tauri::generate_handler![
             open_tile,
             close_tile,
+            float_tile_size::set_tile_aspect_ratio,
             tile_signal,
             control_window,
             is_maximized,

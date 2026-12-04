@@ -120,6 +120,12 @@ const ZH = {
   /* app / 顶栏 */
   'lang.toggle': 'EN',
   'lang.toggleTitle': '切换界面语言 / Switch UI language',
+  'preferences.title': '偏好设置',
+  'preferences.floatRatio': '浮窗比例',
+  'preferences.floatRatio.picture': '按画面比例',
+  'preferences.floatRatio.pictureHint': '浮窗跟随共享画面的宽高比。',
+  'preferences.floatRatio.free': '自由比例',
+  'preferences.floatRatio.freeHint': '独立调整浮窗宽度和高度。',
 
   /* 状态词 */
   'state.conn.idle': '未连接',
@@ -503,6 +509,12 @@ const EN: Dict = {
   'ip.serverFailed': 'Local server failed to start; check port 8080',
   'lang.toggle': '中文',
   'lang.toggleTitle': '切换界面语言 / Switch UI language',
+  'preferences.title': 'Preferences',
+  'preferences.floatRatio': 'Floating window aspect ratio',
+  'preferences.floatRatio.picture': 'Match video',
+  'preferences.floatRatio.pictureHint': 'Keep the window at the shared video’s aspect ratio.',
+  'preferences.floatRatio.free': 'Free resize',
+  'preferences.floatRatio.freeHint': 'Adjust the window’s width and height independently.',
 
   'state.conn.idle': 'Disconnected',
   'state.conn.connecting': 'Connecting',

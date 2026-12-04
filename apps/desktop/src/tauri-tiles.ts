@@ -2,7 +2,27 @@ import { listenNative, native } from './tauri-native';
 import type { FloatTilePeer, FloatTilesStatus, FloatWindowStatus, GameShareApi, SpeakingPlayer } from './types/global';
 
 const FLOAT_OPACITY_KEY = 'gs.tauri.floatOpacity';
+const FLOAT_ASPECT_KEY = 'gs.tauri.floatAspect';
 export const MIN_FLOAT_OPACITY = 0.25;
+
+type FloatAspect = 'picture' | 'free';
+
+export function readFloatAspect(): FloatAspect {
+  return window.localStorage.getItem(FLOAT_ASPECT_KEY) === 'free' ? 'free' : 'picture';
+}
+
+export function writeFloatAspect(aspect: FloatAspect): void {
+  window.localStorage.setItem(FLOAT_ASPECT_KEY, aspect);
+}
+
+export function watchFloatAspect(callback: (aspect: FloatAspect) => void): () => void {
+  const update = (event: StorageEvent) => {
+    if (event.key === FLOAT_ASPECT_KEY || event.key === null) callback(readFloatAspect());
+  };
+  window.addEventListener('storage', update);
+  callback(readFloatAspect());
+  return () => window.removeEventListener('storage', update);
+}
 
 function normalizeFloatOpacity(value: number): number {
   return Number.isFinite(value) ? Math.min(1, Math.max(MIN_FLOAT_OPACITY, value)) : 1;

@@ -1,8 +1,9 @@
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useRef, useState, type SyntheticEvent } from 'react';
 import { useI18n } from './i18n';
 import { listenNative, native } from './tauri-native';
 import {
-  localTileDescription, MIN_FLOAT_OPACITY, readFloatOpacity, sendTileSignal, watchFloatOpacity, writeFloatOpacity,
+  localTileDescription, MIN_FLOAT_OPACITY, readFloatAspect, readFloatOpacity, sendTileSignal,
+  watchFloatAspect, watchFloatOpacity, writeFloatOpacity,
   type TileSignal,
 } from './tauri-tiles';
 import type { FloatTilePeer, SpeakingPlayer } from './types/global';
@@ -17,10 +18,27 @@ export default function TauriFloatTile({ label }: { label: string }) {
   const [peerState, setPeerState] = useState<FloatTilePeer | null>(null);
   const [speakingPlayers, setSpeakingPlayers] = useState<readonly SpeakingPlayer[]>([]);
   const [opacity, setOpacity] = useState(readFloatOpacity);
+  const [aspect, setAspect] = useState(readFloatAspect);
+  const [videoRatio, setVideoRatio] = useState<number | null>(null);
+  const windowRatio = aspect === 'picture' ? videoRatio : null;
+  const pendingRatio = useRef(Promise.resolve());
   const [playing, setPlaying] = useState(false);
   const [error, setError] = useState('');
 
   useEffect(() => watchFloatOpacity(setOpacity), []);
+  useEffect(() => watchFloatAspect(setAspect), []);
+  useEffect(() => {
+    // Apply to the native window in order, even when metadata and preferences change together.
+    pendingRatio.current = pendingRatio.current
+      .then(() => native<void>('set_tile_aspect_ratio', { ratio: windowRatio }))
+      .catch(console.error);
+  }, [windowRatio]);
+
+  const updateVideoRatio = ({ currentTarget }: SyntheticEvent<HTMLVideoElement>) => {
+    if (currentTarget.videoWidth && currentTarget.videoHeight) {
+      setVideoRatio(currentTarget.videoWidth / currentTarget.videoHeight);
+    }
+  };
   useEffect(() => {
     const player = video.current!;
     const peer = new RTCPeerConnection({ iceServers: [] });
@@ -88,6 +106,7 @@ export default function TauriFloatTile({ label }: { label: string }) {
     }}>
     <video ref={video} className="tilewin__canvas tilewin__video" muted autoPlay playsInline
       hidden={pictureHidden} style={{ opacity }}
+      onLoadedMetadata={updateVideoRatio} onResize={updateVideoRatio}
       onPlaying={() => setPlaying(true)} onEmptied={() => setPlaying(false)} />
     {(pictureHidden || !playing || error) && <div className={`tilewin__wait${pictureHidden ? ' tilewin__wait--hidden' : ''}`}>
       <span>{pictureHidden ? t(sharePaused ? 'view.pictureAndAudioPaused' : 'view.pictureHidden') : error || t('tileFloat.waiting')}</span>

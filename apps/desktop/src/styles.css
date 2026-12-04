@@ -1928,7 +1928,7 @@ body {
 
 /* ---------------- 对话框 ---------------- */
 
-.log-dialog {
+:is(.log-dialog, .preferences-dialog) {
   width: min(680px, calc(100% - 32px));
   max-height: calc(100% - 32px);
   padding: 14px;
@@ -1938,7 +1938,7 @@ body {
   color: var(--text);
 }
 
-.log-dialog::backdrop {
+:is(.log-dialog, .preferences-dialog)::backdrop {
   background: rgb(0 0 0 / 58%);
 }
 
@@ -1959,6 +1959,44 @@ body {
   min-height: 1.4em;
   margin: 6px 0 0;
 }
+
+.preferences-dialog { width: min(400px, calc(100% - 32px)); }
+
+.preferences-dialog__group {
+  display: grid;
+  gap: 8px;
+  min-inline-size: 0;
+  margin: 0;
+  padding: 0;
+  border: 0;
+}
+
+.preferences-dialog__group legend {
+  margin-bottom: 8px;
+  padding: 0;
+  color: var(--text-dim);
+  font-size: 13px;
+}
+
+.preferences-dialog__option {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  align-items: center;
+  gap: 3px 9px;
+  padding: 9px 10px;
+  border: 1px solid var(--border-strong);
+  border-radius: 6px;
+  cursor: pointer;
+}
+
+.preferences-dialog__option:has(:checked) {
+  border-color: var(--accent);
+  background: var(--accent-dim);
+}
+
+.preferences-dialog__option:hover { border-color: var(--accent); }
+.preferences-dialog__option input { margin: 0; accent-color: var(--accent); }
+.preferences-dialog__option small { grid-column: 2; color: var(--text-dim); font-size: 12px; }
 
 .native-capture-picker { width: min(760px, calc(100% - 32px)); }
 .native-capture-picker__grid {

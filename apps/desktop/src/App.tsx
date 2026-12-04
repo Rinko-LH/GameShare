@@ -26,6 +26,7 @@ import { ShareViewer, type ShareViewerParticipant } from './ShareViewer';
 import { SpeakingMark } from './SpeakingPlayers';
 import { VoicePanel, useVoiceHotkey } from './VoicePanel';
 import { AudioDevicePanel } from './AudioDevicePanel';
+import { Preferences } from './Preferences';
 import { readAudioDevicePreferences, saveAudioDevicePreferences, useAudioDeviceList, type AudioDevicePreferences } from './audio-devices';
 import { readVoicePreferences } from './voice-settings';
 import { prepareSelectedMediaIp } from './media/uu-permission';
@@ -1618,6 +1619,7 @@ export default function App() {
           </div>
 
           <div className="header-actions header-actions--utility">
+            {isTauri && <Preferences />}
             <button
               className="header-action"
               type="button"
