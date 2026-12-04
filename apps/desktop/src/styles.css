@@ -398,6 +398,8 @@ body {
   background: var(--accent-dim);
 }
 
+.header-action--external { text-decoration: none; }
+
 .header-action__icon {
   width: 13px;
   height: 13px;
