@@ -1061,8 +1061,8 @@ export class ShareSession {
       audioFailure: failure,
     });
     this.pushLog(
-      `开始共享：${this.capture.sourceLabel ?? '未知源'}（${track?.getSettings().width ?? '?'}x${
-        track?.getSettings().height ?? '?'
+      `开始共享：${this.capture.sourceLabel ?? '未知源'}（${this.capture.settings?.width ?? '?'}x${
+        this.capture.settings?.height ?? '?'
       }，源高 ${this.capture.sourceHeight ?? '?'}，${appAudioEnabled ? '含应用声音' : appAudio ? '应用声音已静音' : '无声音'}）`,
     );
     if (failure) {

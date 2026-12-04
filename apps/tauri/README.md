@@ -8,6 +8,10 @@
 
 开始共享窗口或整屏后，默认通过 WASAPI 共享系统声音，并排除 GameShare 自己播放的声音。音频采集失败时画面继续发送，可在「选择声音来源」中重试或指定应用。画面、麦克风语音与共享声音分别走独立轨道。
 
+「共享窗口」使用 Windows Graphics Capture 抓取所选窗口，「共享屏幕」根据系统能力使用 WGC 或 DXGI 抓取所选显示器。画面通过 WebView2 共享缓冲区送入 WebRTC 视频轨道，诊断报告显示实际的采集后端。「更多」中仍可使用 WebView2 的「选择窗口或屏幕」和「测试源」。
+
+原生整屏采集会请求 Windows 允许隐藏捕获边框。权限未开放或系统要求显示边框时，Windows 仍会显示边框。在缺少 WGC 无边框接口的系统上（例如 Windows 10 22H2），原生整屏采集使用 DXGI Desktop Duplication，诊断报告显示 `Capture monitor (DXGI)`。参见 [Windows 捕获边框权限说明](https://learn.microsoft.com/windows/uwp/api/windows.graphics.capture.graphicscapturesession.isborderrequired)。
+
 按应用采音依赖 Windows 的进程回环 API。有此需求时建议使用 Windows 11。参见 [Microsoft 的 API 要求](https://learn.microsoft.com/en-us/windows/win32/api/audioclientactivationparams/ns-audioclientactivationparams-audioclient_process_loopback_params)。
 
 观看者可使用放大布局、网格、全屏或独立浮窗。同伴的语音与共享声音可以分别调整音量。暂停接收一位同伴的共享会同时暂停该路画面和共享声音，语音继续播放。浮窗的本机链路和房间媒体链路见[架构说明](../../docs/ARCHITECTURE.md)。

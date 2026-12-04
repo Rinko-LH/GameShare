@@ -12,6 +12,7 @@
 
 import type { AudioCaptureFailure, AudioCaptureMode } from '../types/global';
 import { startApplicationAudio, type ApplicationAudio } from './process-audio';
+import { startNativeWindowCapture, type NativeWindowCapture } from './native-window-capture';
 
 export interface CaptureSourceInfo {
   id: string;
@@ -89,6 +90,7 @@ export class CaptureSelectionCancelled extends CaptureError {}
 export class CaptureManager {
   #stream: MediaStream | null = null;
   #webViewDisplayTrack: MediaStreamTrack | null = null;
+  #nativeWindow: NativeWindowCapture | null = null;
   #timer: ReturnType<typeof setInterval> | null = null;
   #canvas: HTMLCanvasElement | null = null;
   #sourceLabel: string | null = null;
@@ -118,6 +120,19 @@ export class CaptureManager {
 
   get track(): MediaStreamTrack | null {
     return this.#stream?.getVideoTracks()[0] ?? null;
+  }
+
+  get settings(): MediaTrackSettings | undefined {
+    return this.#nativeWindow?.settings ?? this.track?.getSettings();
+  }
+
+  get deliveredFrames(): number | undefined {
+    const track = this.track as (MediaStreamTrack & { stats?: { deliveredFrames?: number } }) | null;
+    return this.#nativeWindow?.deliveredFrames ?? track?.stats?.deliveredFrames;
+  }
+
+  get nativeCaptureBackend(): NativeWindowCapture['backend'] | undefined {
+    return this.#nativeWindow?.backend;
   }
 
   /** 系统声音轨；采集不到时为 null（非 Windows、不支持的模式、或初始化失败） */
@@ -207,13 +222,13 @@ export class CaptureManager {
    * 不能用显示器分辨率 —— 采集的可能只是一个 600p 高的窗口。
    */
   get sourceHeight(): number | null {
-    const settings = this.track?.getSettings();
+    const settings = this.settings;
     return settings?.height ?? null;
   }
 
   /** 同 sourceHeight：码率自适应换算需要源像素量（宽 × 高） */
   get sourceWidth(): number | null {
-    const settings = this.track?.getSettings();
+    const settings = this.settings;
     return settings?.width ?? null;
   }
 
@@ -255,7 +270,18 @@ export class CaptureManager {
   /* ---------------- 真实捕获 ---------------- */
 
   async startDisplay(sourceId: string, options: StartDisplayOptions = {}): Promise<MediaStream> {
-    if (window.gameShare?.runtime === 'tauri') return this.#startWebViewDisplay(options.frameRate ?? 30);
+    if (window.gameShare?.runtime === 'tauri') {
+      const frameRate = options.frameRate ?? 30;
+      const nativeSource = /^wgc:(\d+):(\d+)$/.exec(sourceId);
+      const monitor = /^wgc:monitor:(\d+)$/.exec(sourceId);
+      const handle = nativeSource?.[1] ?? monitor?.[1];
+      if (!handle) return this.#startWebViewDisplay(frameRate);
+      const pid = nativeSource ? Number(nativeSource[2]) : undefined;
+      const capture = await startNativeWindowCapture(handle, pid, frameRate);
+      this.#adoptWebViewStream(capture.stream, capture.title);
+      this.#nativeWindow = capture;
+      return capture.stream;
+    }
     const api = window.gameShare?.capture;
     if (!api) throw new CaptureError('当前不在 Electron 环境，无法采集屏幕');
 
@@ -357,26 +383,30 @@ export class CaptureManager {
       audio.stop();
     }
 
+    this.#adoptWebViewStream(stream, track.label || '屏幕共享');
+    this.#webViewDisplayTrack = track;
+    return stream;
+  }
+
+  #adoptWebViewStream(stream: MediaStream, title: string): void {
     const audio = this.#applicationAudio;
-    const keepAudio = audio?.track.readyState === 'live';
-    if (keepAudio) {
-      // Keep the audio track attached when switching video sources.
+    if (audio?.track.readyState === 'live') {
+      // 切换画面时保留音轨，并作废针对旧流的选音请求。
       this.#applicationAudioRequest++;
       this.#stream?.removeTrack(audio.track);
       this.#stopStream();
       stream.addTrack(audio.track);
     } else {
       this.stop();
+      this.#lastAudioMode = null;
     }
-    if (!keepAudio) this.#lastAudioMode = null;
     this.#audioError = null;
     this.#audioFailure = null;
-    this.#adopt(stream, track.label || '屏幕共享');
-    this.#webViewDisplayTrack = track;
-    return stream;
+    this.#adopt(stream, title);
   }
 
   async setDisplayFrameRate(frameRate: number): Promise<void> {
+    this.#nativeWindow?.setFrameRate(frameRate);
     const track = this.#webViewDisplayTrack;
     if (track?.readyState === 'live') {
       await track.applyConstraints({ frameRate: { max: frameRate } });
@@ -580,6 +610,8 @@ export class CaptureManager {
 
   #stopStream(): void {
     this.#webViewDisplayTrack = null;
+    this.#nativeWindow?.stop();
+    this.#nativeWindow = null;
     if (this.#timer !== null) {
       clearInterval(this.#timer);
       this.#timer = null;

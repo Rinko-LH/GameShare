@@ -21,6 +21,7 @@ import { useSpeakingPeers } from './media/useSpeakingPeers';
 import { ShareSession } from './session/ShareSession';
 import { ConnectionPanel } from './ConnectionPanel';
 import { ApplicationAudioPicker } from './ApplicationAudioPicker';
+import { NativeCapturePicker } from './NativeWindowPicker';
 import { ShareViewer, type ShareViewerParticipant } from './ShareViewer';
 import { SpeakingMark } from './SpeakingPlayers';
 import { VoicePanel, useVoiceHotkey } from './VoicePanel';
@@ -729,8 +730,8 @@ export default function App() {
       const mesh = session.mesh;
       if (!mesh) return;
       if (isTauri) {
-        const track = session.capture.track as (MediaStreamTrack & { stats?: { deliveredFrames?: number } }) | null;
-        const frames = track?.stats?.deliveredFrames;
+        const track = session.capture.track;
+        const frames = session.capture.deliveredFrames;
         if (track && typeof frames === 'number' && Number.isFinite(frames)) {
           const at = performance.now();
           const previous = captureFrameSample.current;
@@ -1493,11 +1494,12 @@ export default function App() {
     const videoDiagnostics: string[] = [];
     if (isTauri) {
       const track = session.capture.track;
-      const capture = track?.getSettings();
+      const capture = session.capture.settings;
       if (capture) {
         const sample = captureFrameSample.current;
         const delivered = sample?.track === track ? sample?.fps : null;
-        videoDiagnostics.push(`Capture ${capture.displaySurface ?? 'unknown'} · ${capture.width ?? '?'}×${capture.height ?? '?'} · ` +
+        const backend = session.capture.nativeCaptureBackend;
+        videoDiagnostics.push(`Capture ${capture.displaySurface ?? 'unknown'}${backend ? ` (${backend})` : ''} · ${capture.width ?? '?'}×${capture.height ?? '?'} · ` +
           `track setting ${capture.frameRate ?? '?'} fps · delivered ${delivered ?? '?'} fps · requested send limit ${shareFps} fps`);
       }
       for (const [peerId, { inbound, outbound }] of Object.entries(stats)) {
@@ -1538,6 +1540,24 @@ export default function App() {
       setLogCopyStatus(await writeClipboard(report) ? 'copied' : 'failed');
     }
   };
+
+  const testSourceButton = (
+    <button
+      type="button"
+      className="btn btn--ghost"
+      onClick={() =>
+        void run(async () => {
+          setActiveSourceId(null);
+          await session.startShare({ testPattern: true, label: 'TEST' });
+        })
+      }
+      disabled={busy}
+      title={isTauri ? undefined : t('share.testSourceTitle')}
+      aria-describedby={isTauri ? 'share-more-test-description' : undefined}
+    >
+      {t('share.testSource')}
+    </button>
+  );
 
   return (
     <div className={`app${isTauri ? ' app--tauri' : ''}${isFloat ? ' app--tiles' : ''}`}>
@@ -1843,67 +1863,55 @@ export default function App() {
                   <div className="share-control-group" role="group" aria-labelledby="share-video-label">
                     <h3 id="share-video-label" className="share-control-group__label">{t('share.videoLabel')}</h3>
                     <div className="share-control-group__body">
-                      {sharing ? (
-                        <>
-                          <p className="share-control-group__status">
-                            {t('share.now')}<strong>{captureLabel ?? t('share.unknownSource')}</strong>
+                      <p className="share-control-group__status">
+                        {sharing ? <>{t('share.now')}<strong>{captureLabel ?? t('share.unknownSource')}</strong></> : t('share.videoNotShared')}
+                      </p>
+                      <div className={isTauri ? 'share-actions share-actions--native' : 'share-actions'}>
+                        {isTauri ? <>
+                          <NativeCapturePicker surface="window" disabled={busy} onSelect={pickSource}
+                            activeId={activeSourceId} activeTrack={session.capture.track} />
+                          <NativeCapturePicker surface="monitor" disabled={busy} onSelect={pickSource}
+                            activeId={activeSourceId} activeTrack={session.capture.track} />
+                        </> : <button
+                          type="button"
+                          className={sharing ? 'btn btn--ghost' : 'btn btn--primary'}
+                          onClick={() => void (sharing ? toggleSourcePicker() : refreshSources())}
+                          disabled={busy}
+                        >
+                          {sharing ? t(pickerOpen ? 'share.pickHide' : 'share.pickMore') : t('share.enumerate')}
+                        </button>}
+                        {sharing ? <button
+                          type="button"
+                          className="btn btn--danger"
+                          onClick={() => {
+                            setPickerOpen(false);
+                            session.stopShare();
+                          }}
+                        >
+                          {t('share.stop')}
+                        </button> : !isTauri && testSourceButton}
+                      </div>
+                      {isTauri && <details className="share-more" data-share-more>
+                        <summary>{t('share.moreSources')}</summary>
+                        <div className="share-actions share-more__actions">
+                          <button type="button" className="btn btn--ghost"
+                            onClick={() => void pickSource('webview-display')} disabled={busy}
+                            aria-describedby="share-more-display-description">
+                            {t('share.pickDisplay')}
+                          </button>
+                          <p id="share-more-display-description" className="share-control-group__status">
+                            {t('share.pickDisplayDescription')}
                           </p>
-                          <div className="share-actions">
-                            <button
-                              type="button"
-                              className="btn btn--ghost"
-                              onClick={() => void (isTauri ? pickSource('webview-display') : toggleSourcePicker())}
-                              disabled={busy}
-                            >
-                              {isTauri ? t('share.pickAgain') : pickerOpen ? t('share.pickHide') : t('share.pickMore')}
-                            </button>
-                            <button
-                              type="button"
-                              className="btn btn--danger"
-                              onClick={() => {
-                                setPickerOpen(false);
-                                session.stopShare();
-                              }}
-                            >
-                              {t('share.stop')}
-                            </button>
-                          </div>
-                          {(pickerOpen || isTauri) && sourceError && <p className="hint hint--warn">{sourceError}</p>}
-                          {pickerOpen && sourceList}
-                          {pickerOpen && sources.length === 0 && !sourceError && (
-                            <p className="hint hint--dim">{t('share.noSources')}</p>
-                          )}
-                        </>
-                      ) : (
-                        <>
-                          <p className="share-control-group__status">{t('share.videoNotShared')}</p>
-                          <div className="share-actions">
-                            <button
-                              type="button"
-                              className="btn btn--primary"
-                              onClick={() => void (isTauri ? pickSource('webview-display') : refreshSources())}
-                              disabled={busy}
-                            >
-                              {isTauri ? t('share.pickDisplay') : t('share.enumerate')}
-                            </button>
-                            <button
-                              type="button"
-                              className="btn btn--ghost"
-                              onClick={() =>
-                                void run(async () => {
-                                  setActiveSourceId(null);
-                                  await session.startShare({ testPattern: true, label: 'TEST' });
-                                })
-                              }
-                              disabled={busy}
-                              title={t('share.testSourceTitle')}
-                            >
-                              {t('share.testSource')}
-                            </button>
-                          </div>
-                          {sourceError && <p className="hint hint--warn">{sourceError}</p>}
-                          {sourceList}
-                        </>
+                          {testSourceButton}
+                          <p id="share-more-test-description" className="share-control-group__status">
+                            {t('share.testSourceTitle')}
+                          </p>
+                        </div>
+                      </details>}
+                      {(isTauri || !sharing || pickerOpen) && sourceError && <p className="hint hint--warn">{sourceError}</p>}
+                      {(!sharing || pickerOpen) && sourceList}
+                      {sharing && pickerOpen && sources.length === 0 && !sourceError && (
+                        <p className="hint hint--dim">{t('share.noSources')}</p>
                       )}
                     </div>
                   </div>

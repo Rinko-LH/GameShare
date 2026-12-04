@@ -6,6 +6,7 @@ mod signaling;
 mod tunnel;
 mod voice;
 mod webview_permission;
+mod window_capture;
 
 use serde_json::{json, Value};
 use tauri::{
@@ -169,6 +170,7 @@ fn app_info(window: WebviewWindow) -> Result<Value, String> {
 fn main() {
     tauri::Builder::default()
         .manage(process_audio::ProcessAudio::default())
+        .manage(window_capture::WindowCapture::default())
         .manage(signaling::Signaling::default())
         .manage(tunnel::Tunnel::default())
         .manage(voice::VoiceHotkey::default())
@@ -200,12 +202,19 @@ fn main() {
             process_audio::list_audio_applications,
             process_audio::start_application_audio,
             process_audio::read_application_audio,
-            process_audio::stop_application_audio
+            process_audio::stop_application_audio,
+            window_capture::list_capture_windows,
+            window_capture::list_capture_monitors,
+            window_capture::preview_capture_source,
+            window_capture::start_window_capture,
+            window_capture::read_window_capture,
+            window_capture::stop_window_capture
         ])
         .on_page_load(|view, payload| {
             if view.label() == "main" && payload.event() == tauri::webview::PageLoadEvent::Started {
                 view.state::<voice::VoiceHotkey>().reset();
                 view.state::<process_audio::ProcessAudio>().reset();
+                view.state::<window_capture::WindowCapture>().reset();
             }
         })
         .on_window_event(|window, event| match event {

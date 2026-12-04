@@ -1126,9 +1126,11 @@ name = "gameshare-tauri"
 version = "1.7.4-beta.2"
 dependencies = [
  "axum",
+ "base64 0.22.1",
  "cc",
  "getrandom 0.4.3",
  "if-addrs",
+ "png",
  "reqwest",
  "serde",
  "serde_json",
