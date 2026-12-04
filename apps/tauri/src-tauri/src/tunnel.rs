@@ -149,7 +149,10 @@ impl TunnelControl<'_> {
                 .publish(app, TunnelStatus::new(Phase::Failed, None, Some(detail)))
         };
         let Some(path) = executable_path() else {
-            return fail("未找到随包提供的 cloudflared.exe，请完整解压发布 ZIP。".into());
+            return fail(
+                "未找到 Cloudflare 组件。只下载了新版 EXE？请退出 GameShare，把新版 EXE 移到原来有 cloudflared.exe 的文件夹，再打开新版。没有旧组件时，请下载并完整解压便携 ZIP。"
+                    .into(),
+            );
         };
         let Some(origin) = signaling.local_origin().await else {
             return fail("未找到本机 GameShare 信令服务，请先开启信令或创建房间。".into());

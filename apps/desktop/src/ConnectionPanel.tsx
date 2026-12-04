@@ -82,6 +82,8 @@ export function ConnectionPanel(props: Props) {
   const addresses = [...new Set([...(props.server?.lanUrls ?? []), ...(props.server?.publicV4Urls ?? []), ...(props.server?.publicV6Urls ?? [])])];
   const invitationError = joining ? parsed?.error : null;
   const shownError = invitationError ?? error ?? props.connectionError;
+  const missingCloudflare = isTauri && cloud && !joining &&
+    props.tunnel?.state === 'failed' && !props.tunnel.available && shownError === props.tunnel.detail;
   const bareIpJoin = signaling === 'ip' && mediaPolicy === 'local-auto';
 
   async function connect() {
@@ -114,7 +116,9 @@ export function ConnectionPanel(props: Props) {
         url = status.localUrl;
         if (cloud) {
           const tunnel = window.gameShare?.tunnel;
-          if (!tunnel || !(props.tunnel ?? await tunnel.getStatus()).available) throw new Error('Cloudflare 组件不可用，请检查完整的软件文件。');
+          if (!tunnel || (!isTauri && !(props.tunnel ?? await tunnel.getStatus()).available)) {
+            throw new Error('Cloudflare 组件不可用，请检查完整的软件文件。');
+          }
           const result = await tunnel.setEnabled(true);
           props.onTunnel(result);
           if (result.state === 'failed' || result.state === 'stopped') throw new Error(result.detail ?? '临时入口准备失败，请重试。');
@@ -266,7 +270,10 @@ export function ConnectionPanel(props: Props) {
         {simpleJoin && inherited && selectedIp && <div className="connection-option">{mediaIpFields}</div>}
       </>}
       {showFullNetwork && networkSettings}
-      {!props.joined && shownError && <p id={`${formId}-error`} className="hint hint--warn connection-error" role="alert">{shownError}</p>}
+      {!props.joined && shownError && <p id={`${formId}-error`} className="hint hint--warn connection-error" role="alert">
+        {shownError}
+        {missingCloudflare && <> <a href="https://github.com/Rinko-LH/GameShare/releases" target="_blank" rel="noopener noreferrer">打开下载页</a></>}
+      </p>}
       {!props.joined && <button className="btn btn--primary connection-submit" type="submit" disabled={locked || (selectedIp && !props.mediaIp) || (joining && (Boolean(invitationError) || (!invitation.trim() && !address.trim())))}>
         {t(props.busy ? 'ip.connecting' : simpleJoin ? 'conn.join' : joining ? 'ip.connect' : 'room.create')}
       </button>}
