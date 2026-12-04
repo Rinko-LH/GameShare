@@ -18,6 +18,17 @@ html:has(.tilewin--tauri) body,
   color: var(--text);
 }
 
+.tilewin__notice {
+  position: absolute;
+  inset: 40px 6px auto;
+  padding: 6px 8px;
+  margin: 0;
+  background: var(--bg);
+  color: var(--warn);
+  font-size: 12px;
+  pointer-events: none;
+}
+
 .tilewin__speakers {
   position: absolute;
   inset-inline-start: 6px;
@@ -102,6 +113,11 @@ html:has(.tilewin--tauri) body,
 .tilewin--tauri .tilewin__action[aria-pressed='true'] {
   border-color: var(--warn);
   color: var(--warn);
+}
+
+.tilewin--tauri .tilewin__action[data-float-action='enlarge'][aria-pressed='true'] {
+  border-color: var(--accent);
+  color: var(--accent);
 }
 
 .tilewin--tauri .tilewin__action:disabled {

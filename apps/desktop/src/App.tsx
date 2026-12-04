@@ -1,7 +1,7 @@
 import { VIDEO_QUALITY_PRESETS, readVideoQuality, saveVideoQuality, type VideoQualityPreset } from './video-resolution';
 import { Fragment, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
 
-import type { PeerInfo } from '@game-share/protocol';
+import type { PeerInfo, ViewQualityMode } from '@game-share/protocol';
 import { DEFAULT_SIGNALING_URL, normalizeSignalingAddress, remoteAudioAudience } from '@game-share/shared';
 
 import type {
@@ -27,6 +27,7 @@ import { SpeakingMark } from './SpeakingPlayers';
 import { VoicePanel, useVoiceHotkey } from './VoicePanel';
 import { AudioDevicePanel } from './AudioDevicePanel';
 import { Preferences } from './Preferences';
+import { readFloatQuality, writeFloatQuality } from './float-video-quality';
 import { readAudioDevicePreferences, saveAudioDevicePreferences, useAudioDeviceList, type AudioDevicePreferences } from './audio-devices';
 import { readVoicePreferences } from './voice-settings';
 import { prepareSelectedMediaIp } from './media/uu-permission';
@@ -202,6 +203,7 @@ export default function App() {
    * 一起收掉，两条状态得分别同步。
    */
   const [tiles, setTiles] = useState<FloatTilesStatus | null>(null);
+  const [floatQuality, setFloatQuality] = useState(readFloatQuality);
 
   /** 主窗口画面区，用于切换全屏。 */
   const stageRef = useRef<HTMLDivElement | null>(null);
@@ -1045,11 +1047,18 @@ export default function App() {
 
   useEffect(() => {
     if (!isTauri || !inRoom || !connected) return;
-    const thumbnails = viewerLayout === 'focus' && !isFloat && activeViewerFocus
-      ? remotePeers.filter(({ peerId }) => peerId !== activeViewerFocus && remoteSharing[peerId]).map(({ peerId }) => peerId)
-      : [];
-    session.setViewThumbnails(thumbnails);
-  }, [activeViewerFocus, connected, inRoom, isFloat, isTauri, remotePeers, remoteSharing, session, viewerLayout]);
+    const requests = new Map<string, ViewQualityMode>();
+    if (isFloat && floatQuality === 'adaptive') {
+      for (const { peerId, playbackQuality } of tiles?.tiles ?? []) {
+        if (remoteSharing[peerId] && playbackQuality && playbackQuality !== 'default') requests.set(peerId, playbackQuality);
+      }
+    } else if (!isFloat && viewerLayout === 'focus' && activeViewerFocus) {
+      for (const { peerId } of remotePeers) {
+        if (peerId !== activeViewerFocus && remoteSharing[peerId]) requests.set(peerId, 'thumbnail');
+      }
+    }
+    session.setViewQuality(requests);
+  }, [activeViewerFocus, connected, floatQuality, inRoom, isFloat, isTauri, remotePeers, remoteSharing, session, tiles, viewerLayout]);
 
   /* ---------------- 放大 ---------------- */
 
@@ -1619,7 +1628,10 @@ export default function App() {
           </div>
 
           <div className="header-actions header-actions--utility">
-            {isTauri && <Preferences />}
+            {isTauri && <Preferences floatQuality={floatQuality} onFloatQualityChange={(value) => {
+              writeFloatQuality(value);
+              setFloatQuality(value);
+            }} />}
             <button
               className="header-action"
               type="button"

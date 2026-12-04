@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState, type SyntheticEvent } from 'react';
+import { useCallback, useEffect, useRef, useState, type SyntheticEvent } from 'react';
 import { useI18n } from './i18n';
 import { listenNative, native } from './tauri-native';
 import {
@@ -10,6 +10,7 @@ import type { FloatTilePeer, SpeakingPlayer } from './types/global';
 import { ViewerIcon } from './ViewerIcon';
 import { HoverVolume, type VolumeChannel } from './HoverVolume';
 import { SpeakingPlayers } from './SpeakingPlayers';
+import { floatQualityForViewport, type FloatPlaybackQuality } from './float-video-quality';
 import './tauri-float-tile.css';
 
 export default function TauriFloatTile({ label }: { label: string }) {
@@ -23,6 +24,11 @@ export default function TauriFloatTile({ label }: { label: string }) {
   const windowRatio = aspect === 'picture' ? videoRatio : null;
   const pendingRatio = useRef(Promise.resolve());
   const [playing, setPlaying] = useState(false);
+  const [enlarged, setEnlarged] = useState(false);
+  const [enlargementBusy, setEnlargementBusy] = useState(false);
+  const [enlargementError, setEnlargementError] = useState(false);
+  const reportedQuality = useRef<FloatPlaybackQuality>();
+  const lastMeasuredEnlargement = useRef(false);
   const [error, setError] = useState('');
 
   useEffect(() => watchFloatOpacity(setOpacity), []);
@@ -36,9 +42,79 @@ export default function TauriFloatTile({ label }: { label: string }) {
 
   const updateVideoRatio = ({ currentTarget }: SyntheticEvent<HTMLVideoElement>) => {
     if (currentTarget.videoWidth && currentTarget.videoHeight) {
-      setVideoRatio(currentTarget.videoWidth / currentTarget.videoHeight);
+      const ratio = currentTarget.videoWidth / currentTarget.videoHeight;
+      // Encoder dimension rounding can change slightly when a quality tier changes.
+      setVideoRatio((previous) => previous && Math.abs(previous / ratio - 1) < 0.005 ? previous : ratio);
     }
   };
+  useEffect(() => {
+    let disposed = false;
+    let stop: (() => void) | undefined;
+    void listenNative<boolean>('tile-enlarged', label, setEnlarged).then((unlisten) => {
+      if (disposed) unlisten();
+      else stop = unlisten;
+    }).catch(console.error);
+    return () => { disposed = true; stop?.(); };
+  }, [label]);
+
+  useEffect(() => {
+    let timer: ReturnType<typeof setTimeout>;
+    let scaleQuery: MediaQueryList;
+    function scheduleQuality() {
+      clearTimeout(timer);
+      timer = setTimeout(() => {
+        const scale = window.devicePixelRatio;
+        const previous = lastMeasuredEnlargement.current === enlarged ? reportedQuality.current : undefined;
+        lastMeasuredEnlargement.current = enlarged;
+        const mode = floatQualityForViewport(window.innerWidth * scale, window.innerHeight * scale,
+          videoRatio ?? 16 / 9, previous);
+        if (mode === reportedQuality.current) return;
+        reportedQuality.current = mode;
+        void sendTileSignal(label, { kind: 'playback-quality', mode }).catch((reason) => {
+          if (reportedQuality.current === mode) reportedQuality.current = undefined;
+          console.error(reason);
+        });
+      }, 180);
+    }
+    function watchScale() {
+      scaleQuery?.removeEventListener('change', watchScale);
+      scaleQuery = window.matchMedia(`(resolution: ${window.devicePixelRatio}dppx)`);
+      scaleQuery.addEventListener('change', watchScale);
+      scheduleQuality();
+    }
+    watchScale();
+    window.addEventListener('resize', scheduleQuality);
+    return () => {
+      clearTimeout(timer);
+      window.removeEventListener('resize', scheduleQuality);
+      scaleQuery.removeEventListener('change', watchScale);
+    };
+  }, [enlarged, label, videoRatio]);
+
+  const toggleEnlargement = useCallback(async () => {
+    if (enlargementBusy) return;
+    setEnlargementBusy(true);
+    setEnlargementError(false);
+    try {
+      await native('toggle_tile_enlargement', { ratio: videoRatio });
+    } catch (reason) {
+      setEnlargementError(true);
+      console.error(reason);
+    } finally {
+      setEnlargementBusy(false);
+    }
+  }, [enlargementBusy, videoRatio]);
+  useEffect(() => {
+    if (!enlarged) return;
+    const restore = (event: KeyboardEvent) => {
+      if (event.key === 'Escape' && !event.defaultPrevented && !event.repeat) {
+        event.preventDefault();
+        void toggleEnlargement();
+      }
+    };
+    window.addEventListener('keydown', restore);
+    return () => window.removeEventListener('keydown', restore);
+  }, [enlarged, toggleEnlargement]);
   useEffect(() => {
     const player = video.current!;
     const peer = new RTCPeerConnection({ iceServers: [] });
@@ -101,7 +177,7 @@ export default function TauriFloatTile({ label }: { label: string }) {
 
   return <div className={`tilewin tilewin--tauri${playing ? '' : ' tilewin--idle'}`} data-tile-index={label}
     onMouseDown={(event) => {
-      if (event.button !== 0 || (event.target as Element).closest('.tilewin__actions, .tilewin__settings, .tilewin__grip')) return;
+      if (enlarged || event.button !== 0 || (event.target as Element).closest('.tilewin__actions, .tilewin__settings, .tilewin__grip')) return;
       void native('plugin:window|start_dragging').catch(console.error);
     }}>
     <video ref={video} className="tilewin__canvas tilewin__video" muted autoPlay playsInline
@@ -111,6 +187,7 @@ export default function TauriFloatTile({ label }: { label: string }) {
     {(pictureHidden || !playing || error) && <div className={`tilewin__wait${pictureHidden ? ' tilewin__wait--hidden' : ''}`}>
       <span>{pictureHidden ? t(sharePaused ? 'view.pictureAndAudioPaused' : 'view.pictureHidden') : error || t('tileFloat.waiting')}</span>
     </div>}
+    {enlargementError && <p className="tilewin__notice" role="status">{t('tileFloat.enlargeFailed')}</p>}
     <SpeakingPlayers players={speakingPlayers.filter(({ id }) => id === peerState?.peerId)} className="tilewin__speakers" />
     <div className="tilewin__bar">
       <div className="tilewin__header">
@@ -134,6 +211,11 @@ export default function TauriFloatTile({ label }: { label: string }) {
               'aria-pressed': shareMuted, disabled: !peerState,
               title: shareAudioAction,
               onClick: () => void sendTileSignal(label, { kind: 'mute' }).catch(console.error) }} />
+          <button type="button" className="tilewin__action" data-float-action="enlarge" aria-pressed={enlarged}
+            aria-label={t('tileFloat.enlarge')} title={t(enlarged ? 'tileFloat.restoreSize' : 'tileFloat.enlarge')}
+            disabled={enlargementBusy || (!enlarged && (!playing || pictureHidden))} onClick={() => void toggleEnlargement()}>
+            <ViewerIcon name={enlarged ? 'restore' : 'fullscreen'} />
+          </button>
           <button type="button" className="tilewin__action" aria-label={t('win.close')} title={t('win.close')}
             onClick={() => void native('plugin:window|close').catch(console.error)}>
             <span className="winctl__glyph winctl__glyph--close" aria-hidden="true" />
@@ -150,11 +232,11 @@ export default function TauriFloatTile({ label }: { label: string }) {
         </label>
       </div>
     </div>
-    <div className="tilewin__grip" title={t('tileFloat.gripTitle')}
+    {!enlarged && <div className="tilewin__grip" title={t('tileFloat.gripTitle')}
       onMouseDown={(event) => {
         if (event.button !== 0) return;
         event.stopPropagation();
         void native('plugin:window|start_resize_dragging', { value: 'SouthEast' }).catch(console.error);
-      }} />
+      }} />}
   </div>;
 }

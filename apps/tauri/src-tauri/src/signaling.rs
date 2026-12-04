@@ -248,7 +248,7 @@ impl Rooms {
                 .as_str()
                 .is_some_and(|candidate| candidate.len() <= 4096),
             "view-quality" => {
-                matches!(payload["mode"].as_str(), Some("thumbnail" | "default"))
+                matches!(payload["mode"].as_str(), Some("thumbnail" | "default" | "float-360" | "float-480" | "float-720"))
                     && payload["revision"]
                         .as_u64()
                         .is_some_and(|revision| (1..=9_007_199_254_740_991).contains(&revision))

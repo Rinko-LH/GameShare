@@ -1,4 +1,6 @@
 import { listenNative, native } from './tauri-native';
+import { isFloatViewQuality } from '@game-share/protocol';
+import type { FloatPlaybackQuality } from './float-video-quality';
 import type { FloatTilePeer, FloatTilesStatus, FloatWindowStatus, GameShareApi, SpeakingPlayer } from './types/global';
 
 const FLOAT_OPACITY_KEY = 'gs.tauri.floatOpacity';
@@ -54,12 +56,14 @@ export type TileSignal =
   | { kind: 'answer'; description: RTCSessionDescriptionInit }
   | { kind: 'peer'; peer: FloatTilePeer }
   | { kind: 'speaking'; revision: number; players: readonly SpeakingPlayer[] }
+  | { kind: 'playback-quality'; mode: FloatPlaybackQuality }
   | { kind: 'volume'; volume: number; channel: 'voice' | 'share' };
 interface Tile {
   label: string;
   slot: number;
   peer: FloatTilePeer;
   track: MediaStreamTrack | null;
+  playbackQuality?: FloatPlaybackQuality;
   closing?: boolean;
   connection?: RTCPeerConnection;
   sender?: RTCRtpSender;
@@ -152,8 +156,9 @@ export class TauriTiles {
   }
 
   private status(): FloatTilesStatus {
-    return { enabled: this.enabled, tiles: [...this.tiles.values()].map(({ slot, peer }) =>
-      ({ index: slot, peerId: peer.peerId, name: peer.name, width: 360, height: 225 })) };
+    return { enabled: this.enabled, tiles: [...this.tiles.values()].filter(({ closing }) => !closing)
+      .map(({ slot, peer, playbackQuality }) =>
+        ({ index: slot, peerId: peer.peerId, name: peer.name, width: 360, height: 225, playbackQuality })) };
   }
 
   private remove(label: string): void {
@@ -232,6 +237,11 @@ export class TauriTiles {
   private async onSignal(label: string, message: TileSignal): Promise<void> {
     const tile = this.tiles.get(label);
     if (!tile) return;
+    if (message.kind === 'playback-quality' && !tile.closing && tile.playbackQuality !== message.mode &&
+      (message.mode === 'default' || isFloatViewQuality(message.mode))) {
+      tile.playbackQuality = message.mode;
+      this.statuses.emit(this.status());
+    }
     if (message.kind === 'mute') this.mute.emit(tile.peer.peerId);
     if (message.kind === 'mute-voice') this.muteVoice.emit(tile.peer.peerId);
     if (message.kind === 'toggle-picture') this.togglePicture.emit(tile.peer.peerId);

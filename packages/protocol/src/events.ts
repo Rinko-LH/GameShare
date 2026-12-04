@@ -231,7 +231,12 @@ export interface QualityRequestPayload {
   level: QualityLevel;
 }
 
-export type ViewQualityMode = 'thumbnail' | 'default';
+export type FloatViewQuality = 'float-360' | 'float-480' | 'float-720';
+export type ViewQualityMode = 'thumbnail' | 'default' | FloatViewQuality;
+
+export function isFloatViewQuality(value: unknown): value is FloatViewQuality {
+  return value === 'float-360' || value === 'float-480' || value === 'float-720';
+}
 
 export interface ViewQualityPayload {
   targetPeerId: string;
@@ -244,7 +249,7 @@ export function isViewQualityPayload(value: unknown): value is ViewQualityPayloa
   if (!value || typeof value !== 'object') return false;
   const { targetPeerId, mode, revision } = value as Partial<ViewQualityPayload>;
   return typeof targetPeerId === 'string' && targetPeerId.length > 0 &&
-    (mode === 'thumbnail' || mode === 'default') &&
+    (mode === 'thumbnail' || mode === 'default' || isFloatViewQuality(mode)) &&
     typeof revision === 'number' && Number.isSafeInteger(revision) && revision > 0;
 }
 

@@ -14,7 +14,7 @@ use windows_sys::Win32::{
     Foundation::{HWND, LPARAM, LRESULT, POINT, RECT, WPARAM},
     Graphics::Gdi::{GetMonitorInfoW, MonitorFromPoint, MONITORINFO, MONITOR_DEFAULTTONEAREST},
     UI::{
-        Shell::{DefSubclassProc, RemoveWindowSubclass, SetWindowSubclass},
+        Shell::{DefSubclassProc, GetWindowSubclass, RemoveWindowSubclass, SetWindowSubclass},
         WindowsAndMessaging::{
             GetWindowRect, IsIconic, IsZoomed, SetWindowPos, SWP_NOACTIVATE, SWP_NOSIZE,
             SWP_NOZORDER, WM_ENTERSIZEMOVE, WM_EXITSIZEMOVE, WM_NCDESTROY,
@@ -31,6 +31,19 @@ struct Position {
 struct Tracker {
     path: PathBuf,
     drag_start: Option<Position>,
+    temporarily_enlarged: bool,
+}
+
+const SUBCLASS_ID: usize = 1;
+
+// Called on the window's UI thread, alongside the position tracker.
+pub fn set_temporarily_enlarged(hwnd: HWND, enlarged: bool) {
+    let mut data = 0;
+    if unsafe { GetWindowSubclass(hwnd, Some(on_window_message), SUBCLASS_ID, &mut data) } != 0 {
+        let tracker = unsafe { &mut *(data as *mut Tracker) };
+        tracker.temporarily_enlarged = enlarged;
+        tracker.drag_start = None;
+    }
 }
 
 pub async fn restore_and_track(tile: &WebviewWindow, slot: usize) -> Result<(), String> {
@@ -125,10 +138,12 @@ fn install_tracker(hwnd: HWND, path: PathBuf) -> io::Result<()> {
     let state = Box::new(Tracker {
         path,
         drag_start: None,
+        temporarily_enlarged: false,
     });
     let state = Box::into_raw(state);
     // The window's UI thread owns this pointer until WM_NCDESTROY.
-    if unsafe { SetWindowSubclass(hwnd, Some(on_window_message), 1, state as usize) } == 0 {
+    if unsafe { SetWindowSubclass(hwnd, Some(on_window_message), SUBCLASS_ID, state as usize) } == 0
+    {
         unsafe { drop(Box::from_raw(state)) };
         return Err(io::Error::last_os_error());
     }
@@ -145,7 +160,9 @@ unsafe extern "system" fn on_window_message(
 ) -> LRESULT {
     let state = data as *mut Tracker;
     match message {
-        WM_ENTERSIZEMOVE => unsafe { (*state).drag_start = current_position(hwnd) },
+        WM_ENTERSIZEMOVE if unsafe { !(*state).temporarily_enlarged } => {
+            unsafe { (*state).drag_start = current_position(hwnd) };
+        }
         WM_EXITSIZEMOVE => {
             let start = unsafe { (*state).drag_start.take() };
             if let (Some(start), Some(end)) = (start, current_position(hwnd)) {

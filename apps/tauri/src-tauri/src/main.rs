@@ -117,7 +117,7 @@ fn tile_signal(window: WebviewWindow, label: String, message: Value) -> Result<(
     let kind = message["kind"].as_str().unwrap_or("");
     let destination = match (window.label(), kind) {
         ("main", "offer" | "peer" | "speaking") => label.as_str(),
-        (sender, "ready" | "answer" | "mute" | "mute-voice" | "toggle-picture" | "volume")
+        (sender, "ready" | "answer" | "mute" | "mute-voice" | "toggle-picture" | "volume" | "playback-quality")
             if sender == label =>
         {
             "main"
@@ -179,6 +179,7 @@ fn main() {
         .manage(signaling::Signaling::default())
         .manage(tunnel::Tunnel::default())
         .manage(voice::VoiceHotkey::default())
+        .manage(float_tile_size::EnlargedTile::default())
         .setup(|app| {
             let window = &app.config().app.windows[0];
             WebviewWindowBuilder::from_config(app, window)?
@@ -194,6 +195,7 @@ fn main() {
             open_tile,
             close_tile,
             float_tile_size::set_tile_aspect_ratio,
+            float_tile_size::toggle_tile_enlargement,
             tile_signal,
             control_window,
             is_maximized,
@@ -228,6 +230,7 @@ fn main() {
                 window.app_handle().exit(0)
             }
             tauri::WindowEvent::Destroyed if tile_label(window.label()) => {
+                window.state::<float_tile_size::EnlargedTile>().forget(window.label());
                 let _ = window
                     .app_handle()
                     .emit_to("main", "tile-closed", window.label());

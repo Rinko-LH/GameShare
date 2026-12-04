@@ -3,6 +3,7 @@
  * preload 与 renderer 分属两个 tsconfig，无法直接共享类型文件。
  */
 import type { VoiceHotkeyConfig, VoiceHotkeyStatus } from '../voice-settings';
+import type { FloatPlaybackQuality } from '../float-video-quality';
 
 export interface AppInfo {
   appVersion: string;
@@ -200,6 +201,7 @@ export interface FloatTileInfo {
   name: string;
   width: number;
   height: number;
+  playbackQuality?: FloatPlaybackQuality;
 }
 
 export interface FloatTilesStatus {

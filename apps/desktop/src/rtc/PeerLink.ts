@@ -1,6 +1,7 @@
 import { normalizeVideoBitrateLimit } from '../video-bitrate';
 import { DEFAULT_SHARE_PRIORITY, type SharePriority } from '../share-priority';
 import { normalizeVideoResolution, qualityForResolution, type VideoResolution } from '../video-resolution';
+import { FLOAT_VIDEO_LIMITS } from '../float-video-quality';
 import { allowsMediaCandidate, normalizedIp, restrictMediaSdp } from './media-ip';
 import {
   DEFAULT_QUALITY,
@@ -11,8 +12,10 @@ import {
   computeMaxFramerate,
   computeScaleResolutionDownBy,
   getProfile,
+  isFloatViewQuality,
   roleForMid,
   type TrackRole,
+  type ViewQualityMode,
 } from '@game-share/protocol';
 import type { IceServerConfig } from '@game-share/shared';
 
@@ -280,7 +283,7 @@ export class PeerLink {
   #remoteTracks: RemoteTracks = emptyRemoteTracks();
   #remoteStream: MediaStream | null = null;
   #desiredQuality: QualityLevel = DEFAULT_QUALITY;
-  #viewerThumbnailLimit = false;
+  #viewerQuality: ViewQualityMode = 'default';
   /** 用户选择的共享帧率（30/60/120）；null = 未选择，按档位默认走 */
   #userFps: number | null = null;
   #videoBitrateLimit: number | null = null;
@@ -1252,9 +1255,9 @@ export class PeerLink {
     await this.#applyQuality();
   }
 
-  async setViewerThumbnailLimit(enabled: boolean): Promise<void> {
-    if (this.#viewerThumbnailLimit === enabled) return;
-    this.#viewerThumbnailLimit = enabled;
+  async setViewerQuality(mode: ViewQualityMode): Promise<void> {
+    if (this.#viewerQuality === mode) return;
+    this.#viewerQuality = mode;
     await this.#applyQuality();
   }
 
@@ -1312,16 +1315,24 @@ export class PeerLink {
     const qualityFramerate = this.#videoResolution === null ? computeMaxFramerate(profile, userFps) : userFps;
     const automaticBitrate = computeMaxBitrate(profile, sourceWidth, sourceHeight, userFps);
     const qualityBitrate = this.#videoBitrateLimit === null ? automaticBitrate : Math.min(automaticBitrate, this.#videoBitrateLimit);
-    const scaleDown = this.#viewerThumbnailLimit ? Math.max(
+    const floatLimit = isFloatViewQuality(this.#viewerQuality) ? FLOAT_VIDEO_LIMITS[this.#viewerQuality] : undefined;
+    const portrait = sourceWidth !== null && sourceHeight !== null && sourceWidth < sourceHeight;
+    const limit = floatLimit ? {
+      ...floatLimit,
+      width: portrait ? floatLimit.shortEdge : floatLimit.longEdge,
+      height: portrait ? floatLimit.longEdge : floatLimit.shortEdge,
+    } : this.#viewerQuality === 'thumbnail' ? VIEW_THUMBNAIL_LIMIT : undefined;
+    const scaleDown = limit ? Math.max(
       qualityScale,
-      computeScaleResolutionDownBy(sourceWidth, VIEW_THUMBNAIL_LIMIT.width),
-      computeScaleResolutionDownBy(sourceHeight, VIEW_THUMBNAIL_LIMIT.height),
+      computeScaleResolutionDownBy(sourceWidth, limit.width),
+      computeScaleResolutionDownBy(sourceHeight, limit.height),
     ) : qualityScale;
-    const maxFramerate = this.#viewerThumbnailLimit ? Math.min(qualityFramerate, VIEW_THUMBNAIL_LIMIT.maxFramerate) : qualityFramerate;
-    const maxBitrate = this.#viewerThumbnailLimit ? Math.min(qualityBitrate, VIEW_THUMBNAIL_LIMIT.maxBitrate) : qualityBitrate;
-    const priority = this.#sharePriority ?? (this.#videoResolution === null ? undefined : DEFAULT_SHARE_PRIORITY);
+    const maxFramerate = limit ? Math.min(qualityFramerate, limit.maxFramerate) : qualityFramerate;
+    const maxBitrate = limit ? Math.min(qualityBitrate, limit.maxBitrate) : qualityBitrate;
+    const priority = floatLimit ? 'maintain-framerate' :
+      this.#sharePriority ?? (this.#videoResolution === null ? undefined : DEFAULT_SHARE_PRIORITY);
     const priorityLabel = priority === 'maintain-resolution' ? '画面优先' : '帧率优先';
-    const qualityLabel = this.#viewerThumbnailLimit ? '观看者缩略图' :
+    const qualityLabel = floatLimit ? `浮窗省流 ${floatLimit.shortEdge}p` : this.#viewerQuality === 'thumbnail' ? '观看者缩略图' :
       this.#videoResolution === null ? profile.label : `${this.#videoResolution}p（上限）`;
 
     try {
@@ -1334,6 +1345,7 @@ export class PeerLink {
       params.encodings[0].maxFramerate = maxFramerate;
       params.encodings[0].scaleResolutionDownBy = scaleDown;
       if (priority !== undefined) params.degradationPreference = priority;
+      else if (window.gameShare?.runtime === 'tauri') params.degradationPreference = 'balanced';
       await sender.setParameters(params);
 
       this.#appliedQuality = profile.level;

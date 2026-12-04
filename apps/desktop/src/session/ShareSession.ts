@@ -12,6 +12,7 @@ import {
   type TrackRole,
   type TurnRelayPayload,
   type ViewQualityPayload,
+  type ViewQualityMode,
 } from '@game-share/protocol';
 import { DEFAULT_SIGNALING_URL, normalizeSignalingAddress, buildIceServers, mergeWithTransportError, type IceServerConfig, type ServerReachability } from '@game-share/shared';
 
@@ -234,7 +235,7 @@ export class ShareSession {
   #micStarting = false;
   #voiceHeld = { button: false, keyboard: false };
   #incomingSharePauses: ReadonlyMap<string, ShareReceptionPause> = new Map();
-  #requestedViewThumbnails = new Set<string>();
+  #requestedViewQuality = new Map<string, ViewQualityMode>();
   #viewQualityRevision = 0;
   #viewerQualityRequests = new Map<string, ViewQualityPayload>();
   #listeners = new Set<() => void>();
@@ -410,7 +411,7 @@ export class ShareSession {
         if (window.gameShare?.runtime !== 'tauri' || !this.#isMember(fromPeerId) || !isViewQualityPayload(payload)) return;
         if (payload.revision <= (this.#viewerQualityRequests.get(fromPeerId)?.revision ?? 0)) return;
         this.#viewerQualityRequests.set(fromPeerId, payload);
-        void this.#mesh?.getLink(fromPeerId)?.setViewerThumbnailLimit(payload.mode === 'thumbnail');
+        void this.#mesh?.getLink(fromPeerId)?.setViewerQuality(payload.mode);
       }),
     ];
   }
@@ -704,7 +705,7 @@ export class ShareSession {
     this.#mesh.syncPeers([room.self.peerId, ...room.peers.map((p) => p.peerId)]);
     this.setIncomingSharePauses(this.#incomingSharePauses);
     for (const [peerId, { mode }] of this.#viewerQualityRequests) {
-      void this.#mesh.getLink(peerId)?.setViewerThumbnailLimit(mode === 'thumbnail');
+      void this.#mesh.getLink(peerId)?.setViewerQuality(mode);
     }
 
     // 诊断轮询跟着 Mesh 走：Mesh 重建时旧定时器必须掐掉，否则会出现两个轮询
@@ -828,7 +829,7 @@ export class ShareSession {
   }
 
   #prunePeer(peerId: string): void {
-    this.#requestedViewThumbnails.delete(peerId);
+    this.#requestedViewQuality.delete(peerId);
     this.#viewerQualityRequests.delete(peerId);
     const links = { ...this.#state.links };
     const remoteStreams = { ...this.#state.remoteStreams };
@@ -842,7 +843,7 @@ export class ShareSession {
   }
 
   #teardownMesh(): void {
-    this.#requestedViewThumbnails.clear();
+    this.#requestedViewQuality.clear();
     this.#viewerQualityRequests.clear();
     // 轮询必须在 Mesh 置空**之前**停：否则那一秒里定时器醒来，
     // `this.#mesh` 已是 null，`getDiagnoses()` 拿不到东西，会把诊断刷成默认值。
@@ -1126,21 +1127,22 @@ export class ShareSession {
     this.signaling.requestQuality(peerId, level);
   }
 
-  setViewThumbnails(peerIds: readonly string[]): void {
+  setViewQuality(requests: Map<string, ViewQualityMode>): void {
     if (!this.#state.room || !this.signaling.connected || this.#roomRecovery || this.#leavingRoom) return;
 
-    const thumbnails = new Set(peerIds);
-    for (const peerId of thumbnails) {
-      if (!this.#requestedViewThumbnails.has(peerId)) {
-        this.signaling.requestViewQuality(peerId, 'thumbnail', ++this.#viewQualityRevision);
-      }
-    }
-    for (const peerId of this.#requestedViewThumbnails) {
-      if (!thumbnails.has(peerId) && this.#isMember(peerId)) {
+    for (const [peerId, previous] of this.#requestedViewQuality) {
+      const next = requests.get(peerId);
+      // Old peers and relays recognize default but may ignore a new float mode.
+      if (this.#isMember(peerId) && (!next || (previous === 'thumbnail' && next !== previous))) {
         this.signaling.requestViewQuality(peerId, 'default', ++this.#viewQualityRevision);
       }
     }
-    this.#requestedViewThumbnails = thumbnails;
+    for (const [peerId, mode] of requests) {
+      if (this.#requestedViewQuality.get(peerId) !== mode) {
+        this.signaling.requestViewQuality(peerId, mode, ++this.#viewQualityRevision);
+      }
+    }
+    this.#requestedViewQuality = requests;
   }
 
   /** Apply the sender's resolution to every outgoing viewer link. */

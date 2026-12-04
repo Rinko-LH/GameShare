@@ -1971,6 +1971,8 @@ body {
   border: 0;
 }
 
+.preferences-dialog__group + .preferences-dialog__group { margin-top: 14px; }
+
 .preferences-dialog__group legend {
   margin-bottom: 8px;
   padding: 0;

@@ -1,8 +1,12 @@
 import { useRef, useState } from 'react';
 import { useI18n } from './i18n';
 import { readFloatAspect, writeFloatAspect } from './tauri-tiles';
+import type { FloatQualityPreference } from './float-video-quality';
 
-export function Preferences() {
+export function Preferences({ floatQuality, onFloatQualityChange }: {
+  floatQuality: FloatQualityPreference;
+  onFloatQualityChange: (value: FloatQualityPreference) => void;
+}) {
   const t = useI18n();
   const dialog = useRef<HTMLDialogElement>(null);
   const [aspect, setAspect] = useState(readFloatAspect);
@@ -31,6 +35,17 @@ export function Preferences() {
             onChange={() => { writeFloatAspect(value); setAspect(value); }} />
           <span id={`preferences-float-aspect-${value}`}>{t(`preferences.floatRatio.${value}`)}</span>
           <small id={`preferences-float-aspect-${value}-hint`}>{t(`preferences.floatRatio.${value}Hint`)}</small>
+        </label>)}
+      </fieldset>
+      <fieldset className="preferences-dialog__group">
+        <legend>{t('preferences.floatQuality')}</legend>
+        {(['adaptive', 'default'] as const).map((value) => <label className="preferences-dialog__option" key={value}>
+          <input type="radio" name="float-quality" value={value} checked={floatQuality === value}
+            aria-labelledby={`preferences-float-quality-${value}`}
+            aria-describedby={`preferences-float-quality-${value}-hint`}
+            onChange={() => onFloatQualityChange(value)} />
+          <span id={`preferences-float-quality-${value}`}>{t(`preferences.floatQuality.${value}`)}</span>
+          <small id={`preferences-float-quality-${value}-hint`}>{t(`preferences.floatQuality.${value}Hint`)}</small>
         </label>)}
       </fieldset>
     </dialog>

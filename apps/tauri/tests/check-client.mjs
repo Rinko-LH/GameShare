@@ -761,7 +761,6 @@ async function checkClient() {
   await until(() => peerSpeaking(hostEval, `${secondPeer} .share-viewer__card-chrome`), 'the sharing speaker is identified in the card title');
   assert.equal(await hostEval(`Boolean(${query('[data-speaking-players]')})`), false, 'The main viewer does not show a second speaker badge over the picture');
   let tiles = await openFloats();
-  if (!captureTitle) await until(() => firstSenderHasThumbnailLinks(0), 'independent floats restore sender quality');
   const sample = (tile) => tile(`(() => {
     const video = document.querySelector('video');
     return { frames: video?.getVideoPlaybackQuality().totalVideoFrames ?? 0,
@@ -778,6 +777,75 @@ async function checkClient() {
   assert.deepEqual(before.map((tile) => tile.name).sort(), ['Guest 1', 'Guest 2', 'Guest 3']);
   const secondTile = tiles[before.findIndex((tile) => tile.name === 'Guest 2')];
   const floatControl = (action) => `[data-float-action="${action}"]`;
+  const firstTile = tiles[before.findIndex((tile) => tile.name === 'Guest 1')];
+  const firstTileQuality = async () => (await hostEval('window.gameShare.floatTiles.getStatus()')).tiles
+    .find(({ name }) => name === 'Guest 1')?.playbackQuality;
+  const videoCaps = { 'float-360': 700000, 'float-480': 1000000, 'float-720': 1800000, default: 4000000 };
+  const firstSenderHasFloatQuality = (mode) => firstSender(`(() => {
+    const encodings = [...window.__videoEncodings.values()];
+    return encodings.length === 3 && encodings.filter(value => value.maxBitrate === 4000000).length === ${mode === 'default' ? 3 : 2} &&
+      encodings.some(value => value.maxBitrate === ${videoCaps[mode]} && value.maxFramerate === 30);
+  })()`);
+  const measureFirstSenderUpload = async () => {
+    const sampleOutbound = () => firstSender(`Promise.all([...window.__videoEncodings.keys()].map(async sender => {
+      const video = [...(await sender.getStats()).values()].find(row => row.type === 'outbound-rtp' && row.kind === 'video');
+      return video && { id: video.id, bytes: video.bytesSent, at: video.timestamp };
+    }))`);
+    await sleep(800);
+    const start = new Map((await sampleOutbound()).filter(Boolean).map((sample) => [sample.id, sample]));
+    await sleep(2500);
+    const rates = (await sampleOutbound()).filter((sample) => sample && start.has(sample.id)).map(({ id, bytes, at }) => {
+      const earlier = start.get(id);
+      return (bytes - earlier.bytes) * 8 / (at - earlier.at);
+    });
+    assert.equal(rates.length, 3, 'sample all three outbound video routes');
+    return Math.round(rates.reduce((total, rate) => total + rate, 0));
+  };
+  const isEnlarged = (tile) => tile(`${query(floatControl('enlarge'))}.getAttribute('aria-pressed') === 'true'`);
+  const bounds = (tile) => tile('[screenX, screenY, innerWidth, innerHeight]');
+  const firstBounds = await bounds(firstTile);
+  const secondBounds = await bounds(secondTile);
+  const originalQuality = await until(firstTileQuality, 'the first floating window reports its size tier');
+  assert.ok(originalQuality !== 'default', 'initial window should use a bandwidth-saving size tier');
+  if (!captureTitle) {
+    await until(() => firstSenderHasFloatQuality(originalQuality), 'only the float viewer receives the bandwidth-saving cap');
+    await until(async () => (await sample(firstTile)).width < 1280, 'the sender actually reduces the decoded video dimensions');
+  }
+  await click(firstTile, floatControl('enlarge'));
+  await until(async () => await isEnlarged(firstTile) && (await bounds(firstTile))[2] > firstBounds[2], 'one click enlarges the first float');
+  const largerQuality = await until(async () => {
+    const mode = await firstTileQuality();
+    return videoCaps[mode] > videoCaps[originalQuality] && mode;
+  }, 'enlarging automatically selects a higher size tier');
+  if (!captureTitle) await until(() => firstSenderHasFloatQuality(largerQuality), 'the sender applies the larger viewport tier');
+  await click(secondTile, floatControl('enlarge'));
+  await until(async () => await isEnlarged(secondTile) && !await isEnlarged(firstTile), 'only one float can be enlarged');
+  assert.deepEqual(await bounds(firstTile), firstBounds);
+  await until(async () => await firstTileQuality() === originalQuality, 'restored viewport drops back to its original tier');
+  await secondTile(`${query(floatControl('enlarge'))}.focus()`);
+  await pressKey(secondTile, 'Escape', 27);
+  await until(async () => !await isEnlarged(secondTile), 'Escape restores the second float');
+  assert.deepEqual(await bounds(secondTile), secondBounds);
+
+  await click(hostEval, '[aria-controls="preferences-dialog"]');
+  const floatPreference = (value) => `input[name="float-quality"][value="${value}"]`;
+  assert.equal(await hostEval(`${query(floatPreference('adaptive'))}.checked`), true);
+  await click(hostEval, floatPreference('default'));
+  let regularUpload;
+  if (!captureTitle) {
+    await until(() => firstSenderHasFloatQuality('default'), 'sharing quality bypasses float size limits immediately');
+    regularUpload = await measureFirstSenderUpload();
+  }
+  await click(hostEval, floatPreference('adaptive'));
+  if (!captureTitle) {
+    await until(() => firstSenderHasFloatQuality(originalQuality), 'saving bandwidth reapplies the size limit immediately');
+    const adaptiveUpload = await measureFirstSenderUpload();
+    console.log('Measured total outbound video (kbps)', { regular: regularUpload, adaptive: adaptiveUpload, originalQuality });
+  }
+  assert.equal(await hostEval('localStorage.getItem("gs.tauri.floatQuality")'), 'adaptive');
+  await click(hostEval, '#preferences-dialog .log-dialog__header button');
+  console.log('PASS: floating quality preferences, per-viewer encoder limits and temporary enlargement');
+
   const leaveFloat = () => secondTile.send('Input.dispatchMouseEvent', { type: 'mouseMoved', x: -5, y: -5 });
   const floatControlsVisible = (visible) => secondTile(`
     ['.tilewin__header', '.tilewin__settings', '.tilewin__grip'].every(selector => {

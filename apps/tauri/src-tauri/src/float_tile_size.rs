@@ -1,10 +1,14 @@
 use std::mem::size_of;
 use std::ptr::null_mut;
-use tauri::WebviewWindow;
+use std::sync::Mutex;
+use tauri::{Emitter, Manager, WebviewWindow};
 use tokio::sync::oneshot;
 use windows_sys::Win32::{
-    Foundation::{HWND, LPARAM, LRESULT, RECT, WPARAM},
-    Graphics::Gdi::{GetMonitorInfoW, MonitorFromWindow, MONITORINFO, MONITOR_DEFAULTTONEAREST},
+    Foundation::{HWND, LPARAM, LRESULT, POINT, RECT, WPARAM},
+    Graphics::Gdi::{
+        GetMonitorInfoW, MonitorFromPoint, MonitorFromWindow, MONITORINFO,
+        MONITOR_DEFAULTTONEAREST, MONITOR_DEFAULTTONULL,
+    },
     UI::{
         HiDpi::GetDpiForWindow,
         Shell::{DefSubclassProc, RemoveWindowSubclass, SetWindowSubclass},
@@ -19,6 +23,143 @@ use windows_sys::Win32::{
 pub const MIN_WIDTH: f64 = 220.0;
 pub const MIN_HEIGHT: f64 = 145.0;
 const SUBCLASS_ID: usize = 1;
+
+#[derive(Default)]
+pub struct EnlargedTile(Mutex<Option<(String, RECT)>>);
+
+impl EnlargedTile {
+    pub fn forget(&self, label: &str) {
+        let mut active = self.0.lock().unwrap();
+        if active.as_ref().is_some_and(|(current, _)| current == label) {
+            *active = None;
+        }
+    }
+}
+
+#[tauri::command]
+pub async fn toggle_tile_enlargement(
+    window: WebviewWindow,
+    ratio: Option<f32>,
+) -> Result<(), String> {
+    if !super::tile_label(window.label()) || ratio.is_some_and(|r| !r.is_finite() || r <= 0.0) {
+        return Err("无效的浮窗或画面比例".into());
+    }
+    let (done, result) = oneshot::channel();
+    let tile = window.clone();
+    window
+        .run_on_main_thread(move || {
+            let _ = done.send(toggle_enlargement(&tile, ratio.map(f64::from)));
+        })
+        .map_err(|error| error.to_string())?;
+    result.await.map_err(|error| error.to_string())?
+}
+
+fn toggle_enlargement(tile: &WebviewWindow, ratio: Option<f64>) -> Result<(), String> {
+    let app = tile.app_handle();
+    let state = app.state::<EnlargedTile>();
+    let previous = state.0.lock().unwrap().take();
+    if let Some((label, original)) = previous {
+        if let Some(previous_tile) = app.get_webview_window(&label) {
+            let restored = previous_tile
+                .hwnd()
+                .map_err(|error| error.to_string())
+                .and_then(|hwnd| {
+                    let original_point = POINT {
+                        x: original.left,
+                        y: original.top,
+                    };
+                    let result =
+                        if unsafe { MonitorFromPoint(original_point, MONITOR_DEFAULTTONULL) }
+                            .is_null()
+                        {
+                            let geometry = Geometry::read(hwnd.0).ok_or("无法读取浮窗尺寸")?;
+                            set_window_bounds(hwnd.0, original, geometry.work)
+                        } else {
+                            move_resize_window(hwnd.0, original)
+                        };
+                    if result.is_ok() {
+                        super::float_tile_position::set_temporarily_enlarged(hwnd.0, false);
+                    }
+                    result
+                });
+            if let Err(error) = restored {
+                *state.0.lock().unwrap() = Some((label, original));
+                return Err(error);
+            }
+            let _ = app.emit_to(&label, "tile-enlarged", false);
+        }
+        if label == tile.label() {
+            return Ok(());
+        }
+    }
+
+    let hwnd = tile.hwnd().map_err(|error| error.to_string())?.0;
+    let geometry = Geometry::read(hwnd).ok_or("无法读取浮窗尺寸")?;
+    let original = geometry.window;
+    let work = geometry.work;
+    let width = f64::from(work.right - work.left - geometry.frame_width).max(1.0);
+    let height = f64::from(work.bottom - work.top - geometry.frame_height).max(1.0);
+    let ratio = ratio.unwrap_or(16.0 / 9.0);
+    // Use nearly the full work area and preserve the picture's shape, including portrait sources.
+    let client_width = (width.min(height * ratio) * 0.9).round() as i32;
+    let client_height = (height.min(width / ratio) * 0.9).round() as i32;
+    let width = (client_width + geometry.frame_width).max(original.right - original.left);
+    let height = (client_height + geometry.frame_height).max(original.bottom - original.top);
+    let left = work.left + (work.right - work.left - width) / 2;
+    let top = work.top + (work.bottom - work.top - height) / 2;
+    set_window_bounds(
+        hwnd,
+        RECT {
+            left,
+            top,
+            right: left + width,
+            bottom: top + height,
+        },
+        work,
+    )?;
+    super::float_tile_position::set_temporarily_enlarged(hwnd, true);
+    *state.0.lock().unwrap() = Some((tile.label().to_owned(), original));
+    let _ = app.emit_to(tile.label(), "tile-enlarged", true);
+    Ok(())
+}
+
+fn set_window_bounds(hwnd: HWND, rect: RECT, work: RECT) -> Result<(), String> {
+    let width = rect.right - rect.left;
+    let height = rect.bottom - rect.top;
+    let x = rect
+        .left
+        .clamp(work.left, (work.right - width).max(work.left));
+    let y = rect
+        .top
+        .clamp(work.top, (work.bottom - height).max(work.top));
+    move_resize_window(
+        hwnd,
+        RECT {
+            left: x,
+            top: y,
+            right: x + width,
+            bottom: y + height,
+        },
+    )
+}
+
+fn move_resize_window(hwnd: HWND, rect: RECT) -> Result<(), String> {
+    if unsafe {
+        SetWindowPos(
+            hwnd,
+            null_mut(),
+            rect.left,
+            rect.top,
+            rect.right - rect.left,
+            rect.bottom - rect.top,
+            SWP_NOACTIVATE | SWP_NOZORDER,
+        )
+    } == 0
+    {
+        return Err("无法调整浮窗尺寸".into());
+    }
+    Ok(())
+}
 
 #[tauri::command]
 pub async fn set_tile_aspect_ratio(
@@ -54,28 +195,10 @@ fn apply_ratio(hwnd: HWND, ratio: Option<f32>) -> Result<(), String> {
         }
         let geometry = Geometry::read(hwnd).ok_or("无法读取浮窗尺寸")?;
         let (width, height) = geometry.fit(f64::from(ratio), geometry.window, WMSZ_RIGHT);
-        let x = geometry.window.left.clamp(
-            geometry.work.left,
-            (geometry.work.right - width).max(geometry.work.left),
-        );
-        let y = geometry.window.top.clamp(
-            geometry.work.top,
-            (geometry.work.bottom - height).max(geometry.work.top),
-        );
-        if unsafe {
-            SetWindowPos(
-                hwnd,
-                null_mut(),
-                x,
-                y,
-                width,
-                height,
-                SWP_NOACTIVATE | SWP_NOZORDER,
-            )
-        } == 0
-        {
-            return Err("无法调整浮窗尺寸".into());
-        }
+        let mut rect = geometry.window;
+        rect.right = rect.left + width;
+        rect.bottom = rect.top + height;
+        set_window_bounds(hwnd, rect, geometry.work)?;
     }
     Ok(())
 }
