@@ -23,6 +23,7 @@ import { ConnectionPanel } from './ConnectionPanel';
 import { ApplicationAudioPicker } from './ApplicationAudioPicker';
 import { NativeCapturePicker } from './NativeWindowPicker';
 import { ShareViewer, type ShareViewerParticipant } from './ShareViewer';
+import { MemberLatency } from './MemberLatency';
 import { SpeakingMark } from './SpeakingPlayers';
 import { VoicePanel, useVoiceHotkey } from './VoicePanel';
 import { AudioDevicePanel } from './AudioDevicePanel';
@@ -1232,6 +1233,7 @@ export default function App() {
       name: peer.nickname,
       isHost: peer.isHost,
       linkState: links[peer.peerId]?.state ?? 'new',
+      latency: stats[peer.peerId]?.route?.currentRoundTripTime,
       sharing: Boolean(remoteSharing[peer.peerId]),
       speaking: speakingIds.has(peer.peerId),
       pictureHidden: shareReceptionPause !== null,
@@ -1854,8 +1856,9 @@ export default function App() {
                     <li key={peer.peerId} className="member">
                       <span className="member__name">
                         {isTauri && <SpeakingMark active={speakingIds.has(peer.peerId)} />}
-                        {peer.nickname}
+                        <span className="member__nickname" title={peer.nickname}>{peer.nickname}</span>
                         {isSelf && <span className="member__self">{t('room.memberSelf')}</span>}
+                        {isTauri && !isSelf && <MemberLatency state={link?.state} latency={stats[peer.peerId]?.route?.currentRoundTripTime} />}
                       </span>
                       <span className="member__tags">
                         {peer.isHost && <span className="tag tag--host">{t('room.tagHost')}</span>}

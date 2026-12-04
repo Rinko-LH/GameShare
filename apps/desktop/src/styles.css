@@ -1350,15 +1350,26 @@ body {
 }
 
 .member__name {
-  overflow: hidden;
-  text-overflow: ellipsis;
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  min-width: 0;
   white-space: nowrap;
 }
 
-.member__self {
+.member__nickname {
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.member__self,
+.member__latency {
+  flex-shrink: 0;
   color: var(--text-dim);
   font-size: 11px;
 }
+
+.member__latency { font-variant-numeric: tabular-nums; }
 
 .member__tags {
   display: flex;

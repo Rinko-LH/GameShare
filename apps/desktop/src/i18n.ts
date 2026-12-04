@@ -227,6 +227,10 @@ const ZH = {
   'room.closeInvite': '关闭临时邀请网址',
   'room.leave': '离开房间',
   'room.memberSelf': '（我）',
+  'room.memberLatency': '与这位成员的网络往返延迟',
+  'room.memberLatencyValue': '往返延迟 {ms} 毫秒',
+  'room.memberLatencyMeasuring': '测量中',
+  'room.memberLatencyUnavailable': '暂无延迟数据',
   'room.tagHost': '房主',
   'room.tagSharing': '共享中',
 
@@ -620,6 +624,10 @@ const EN: Dict = {
   'room.closeInvite': 'Close temporary invite link',
   'room.leave': 'Leave room',
   'room.memberSelf': ' (me)',
+  'room.memberLatency': 'Round-trip network latency to this member',
+  'room.memberLatencyValue': 'Round-trip latency {ms} milliseconds',
+  'room.memberLatencyMeasuring': 'Measuring…',
+  'room.memberLatencyUnavailable': 'Latency unavailable',
   'room.tagHost': 'Host',
   'room.tagSharing': 'Sharing',
 

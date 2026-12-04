@@ -144,12 +144,16 @@ export class PeerStats {
   }
 
   /**
-   * 找出实际承载媒体、且处于 succeeded 状态的候选对。
+   * 优先使用传输层选定的候选对，空闲链路也能提供 RTT。
    *
-   * 一条 PC 上可能有多个候选对（不同 m-line），只取真正在传流量的那个，
-   * 否则会把 relay 链路误判成 P2P。
+   * 多路传输时优先展示流量最多的选中路径。旧统计报告则用流量或已提名的 RTT 判断。
    */
   #readRoute(byId: Map<string, Record<string, unknown>>): RouteInfo | null {
+    const selectedIds = new Set<string>();
+    for (const s of byId.values()) {
+      const id = s.type === 'transport' ? str(s.selectedCandidatePairId) : null;
+      if (id) selectedIds.add(id);
+    }
     let best: Record<string, unknown> | null = null;
     let bestBytes = -1;
 
@@ -158,8 +162,12 @@ export class PeerStats {
       if (s.state !== 'succeeded' && s.nominated !== true) continue;
       const sent = num(s.bytesSent);
       const received = num(s.bytesReceived);
-      if (sent === 0 && received === 0) continue;
       const total = sent + received;
+      const selected = selectedIds.has(String(s.id));
+      if (selectedIds.size > 0 && !selected) continue;
+      const idleFallback = s.nominated === true && s.state === 'succeeded' &&
+        nonNegativeNumber(s.currentRoundTripTime) !== null;
+      if (!selected && total === 0 && !idleFallback) continue;
       if (total > bestBytes) {
         bestBytes = total;
         best = s;
@@ -172,6 +180,7 @@ export class PeerStats {
     const remote = byId.get(String(best.remoteCandidateId));
     const localType = str(local?.candidateType) ?? 'unknown';
     const remoteType = str(remote?.candidateType) ?? 'unknown';
+    const roundTripTime = nonNegativeNumber(best.currentRoundTripTime);
 
     return {
       localType,
@@ -180,7 +189,7 @@ export class PeerStats {
       // 任一端是 relay，这条链路就走了 TURN
       relay: localType === 'relay' || remoteType === 'relay',
       currentRoundTripTime:
-        typeof best.currentRoundTripTime === 'number' ? round2(best.currentRoundTripTime * 1000) : null,
+        roundTripTime === null ? null : round2(roundTripTime * 1000),
       availableOutgoingBitrate:
         typeof best.availableOutgoingBitrate === 'number'
           ? Math.round(best.availableOutgoingBitrate)

@@ -3,6 +3,7 @@ import { fmt, useI18n } from './i18n';
 import { HoverVolume, type VolumeChannel } from './HoverVolume';
 import { SpeakingMark } from './SpeakingPlayers';
 import { ViewerIcon } from './ViewerIcon';
+import { MemberLatency } from './MemberLatency';
 import type { LinkState } from './rtc/types';
 import './share-viewer.css';
 
@@ -14,6 +15,7 @@ export interface ShareViewerParticipant {
   name: string;
   isHost: boolean;
   linkState?: LinkState;
+  latency?: number | null;
   sharing: boolean;
   speaking: boolean;
   local?: boolean;
@@ -83,8 +85,11 @@ export function ShareViewer({
 
   const memberLabel = (peer: ShareViewerParticipant, name: string) => (
     <div className="share-viewer__identity">
-      <span className="share-viewer__name" title={name}>
-        <SpeakingMark active={peer.speaking} />{name}
+      <span className="member__name">
+        <span className="share-viewer__name" title={name}>
+          <SpeakingMark active={peer.speaking} />{name}
+        </span>
+        {!peer.local && <MemberLatency state={peer.linkState} latency={peer.latency} />}
       </span>
       {(peer.isHost || peer.linkState || (peer.local && peer.sharing)) && (
         <span className="share-viewer__member-tags">
