@@ -1,6 +1,7 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
 mod diagnostic_clipboard;
+mod float_tile_position;
 mod float_tile_size;
 mod process_audio;
 mod signaling;
@@ -89,6 +90,9 @@ async fn open_tile(
         .skip_taskbar(true)
         .build()
         .map_err(|error| error.to_string())?;
+    if let Err(error) = float_tile_position::restore_and_track(&tile, slot).await {
+        eprintln!("无法恢复或记录浮窗位置：{error}");
+    }
     let _ = tile.set_always_on_top(true);
     Ok(())
 }
