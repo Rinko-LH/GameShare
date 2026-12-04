@@ -943,15 +943,16 @@ export class ShareSession {
 
   /* ---------------- 应用声音（App Audio Track） ---------------- */
 
-  async selectApplicationAudio(source: number | string): Promise<void> {
+  async selectApplicationAudio(source: number | 'system'): Promise<void> {
     const { track } = await this.capture.selectApplicationAudio(source, () => this.stopApplicationAudio());
     if (this.capture.audioTrack !== track) return;
     const enabled = !this.#appAudioMuted;
     this.#mesh?.setLocalTrack('appAudio', enabled ? track : null);
     this.#patch({
-      appAudioEnabled: enabled, hasAudio: true, audioMode: 'application',
+      appAudioEnabled: enabled, hasAudio: true, audioMode: this.capture.lastAudioMode,
       audioApplication: this.capture.audioApplication, audioFailure: null,
     });
+    if (source === 'system') this.pushLog('音频来源 → 系统声音（排除 GameShare）');
   }
 
   stopApplicationAudio(): void {
@@ -1041,14 +1042,14 @@ export class ShareSession {
     const track = stream.getVideoTracks()[0] ?? null;
     const appAudio = stream.getAudioTracks()[0] ?? null;
     const appAudioEnabled = appAudio !== null && !this.#appAudioMuted;
-    // 画面切换后替换发送轨，手选声音沿用原轨和静音状态。
+    // 画面切换后替换发送轨，声音沿用原轨和静音状态。
     this.#mesh?.setLocalTrack('video', track);
     this.#mesh?.setLocalTrack('appAudio', appAudioEnabled ? appAudio : null);
     if (!wasSharing) {
       this.signaling.setSharing(true, qualityForResolution(this.#state.videoResolution));
     }
     const autoCaptureAudio = window.gameShare?.runtime === 'tauri' &&
-      track?.getSettings().displaySurface === 'window' && !appAudio;
+      !options.testPattern && options.withAudio !== false && options.audioMode !== 'none' && !appAudio;
     const failure = this.capture.audioFailure;
     this.#patch({
       sharing: true,
@@ -1067,14 +1068,14 @@ export class ShareSession {
     if (failure) {
       this.pushLog(`应用声音未采到，已降级为无声画面：${failure.message}`);
     }
-    if (autoCaptureAudio) {
+    if (autoCaptureAudio && track) {
       try {
-        await this.selectApplicationAudio(track.label);
+        await this.selectApplicationAudio('system');
       } catch (error) {
         if (this.capture.stream !== stream || track.readyState !== 'live' || this.capture.audioTrack) return;
         const message = error instanceof Error ? error.message : String(error);
-        this.#patch({ audioFailure: { message, failedMode: 'application', suggestion: null } });
-        this.pushLog(`自动采集窗口音频失败：${message}`);
+        this.#patch({ audioFailure: { message, failedMode: 'system', suggestion: null } });
+        this.pushLog(`自动采集系统声音失败：${message}`);
       }
     }
   }

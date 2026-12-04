@@ -7,7 +7,7 @@ export interface AudioApplication {
 }
 
 export interface ApplicationAudio {
-  application: AudioApplication;
+  application: AudioApplication | null;
   track: MediaStreamTrack;
   ended: Promise<void>;
   stop: () => void;
@@ -19,7 +19,7 @@ export function listAudioApplications(): Promise<AudioApplication[]> {
   return native('list_audio_applications');
 }
 
-export async function startApplicationAudio(source: number | string): Promise<ApplicationAudio> {
+export async function startApplicationAudio(source: number | 'system'): Promise<ApplicationAudio> {
   const captureId = ++nextCaptureId;
   const context = new AudioContext({ sampleRate: 48000 });
   const resume = context.resume();
@@ -45,9 +45,10 @@ export async function startApplicationAudio(source: number | string): Promise<Ap
   try {
     await Promise.all([resume, context.audioWorklet.addModule(workletUrl)]);
     requested = true;
-    const application = await native<AudioApplication>('start_application_audio', {
+    const application = await native<AudioApplication | null>('start_application_audio', {
       captureId,
-      ...(typeof source === 'number' ? { pid: source } : { windowSource: source }),
+      pid: typeof source === 'number' ? source : undefined,
+      system: source === 'system',
     });
     player = new AudioWorkletNode(context, 'gameshare-process-audio', {
       numberOfInputs: 0,

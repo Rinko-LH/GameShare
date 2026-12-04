@@ -109,7 +109,7 @@ export class CaptureManager {
    * 采集层永远不自作主张。
    */
   #audioFailure: AudioCaptureFailure | null = null;
-  #applicationAudio: (ApplicationAudio & { manuallySelected: boolean }) | null = null;
+  #applicationAudio: ApplicationAudio | null = null;
   #applicationAudioRequest = 0;
 
   get stream(): MediaStream | null {
@@ -125,16 +125,16 @@ export class CaptureManager {
     return this.#stream?.getAudioTracks()[0] ?? null;
   }
 
-  get audioApplication(): ApplicationAudio['application'] | null {
+  get audioApplication(): ApplicationAudio['application'] {
     const application = this.#applicationAudio?.application;
     return application ? { ...application, title: application.title || `PID ${application.pid}` } : null;
   }
 
-  async selectApplicationAudio(source: number | string, onEnded: () => void): Promise<ApplicationAudio> {
+  async selectApplicationAudio(source: number | 'system', onEnded: () => void): Promise<ApplicationAudio> {
     const stream = this.#stream;
     if (!stream) throw new CaptureError('请先开始共享画面。');
     const request = ++this.#applicationAudioRequest;
-    const next = { ...await startApplicationAudio(source), manuallySelected: typeof source === 'number' };
+    const next = await startApplicationAudio(source);
     if (this.#stream !== stream || this.track?.readyState !== 'live' ||
         request !== this.#applicationAudioRequest || next.track.readyState !== 'live') {
       next.stop();
@@ -148,7 +148,7 @@ export class CaptureManager {
     }
     previous?.stop();
     stream.addTrack(next.track);
-    this.#lastAudioMode = 'application';
+    this.#lastAudioMode = source === 'system' ? 'system' : 'application';
     this.#audioError = null;
     this.#audioFailure = null;
     void next.ended.then(() => {
@@ -338,7 +338,7 @@ export class CaptureManager {
       // 调用必须发生在用户点击之后、任何异步 IPC 之前。WebView2 自己处理选源和授权。
       stream = await navigator.mediaDevices.getDisplayMedia({
         video: { frameRate: { max: frameRate } },
-        // 普通选源只向 WebView2 请求画面，窗口声音由 GameShare 单独采集。
+        // WebView2 只采画面，GameShare 通过 WASAPI 单独采集声音。
         audio: false,
       });
     } catch (error) {
@@ -358,9 +358,9 @@ export class CaptureManager {
     }
 
     const audio = this.#applicationAudio;
-    const keepAudio = audio?.manuallySelected && audio.track.readyState === 'live';
+    const keepAudio = audio?.track.readyState === 'live';
     if (keepAudio) {
-      // 把手选音轨交给新画面，同时作废针对旧流尚未完成的选音请求。
+      // Keep the audio track attached when switching video sources.
       this.#applicationAudioRequest++;
       this.#stream?.removeTrack(audio.track);
       this.#stopStream();
@@ -368,7 +368,7 @@ export class CaptureManager {
     } else {
       this.stop();
     }
-    this.#lastAudioMode = keepAudio ? 'application' : null;
+    if (!keepAudio) this.#lastAudioMode = null;
     this.#audioError = null;
     this.#audioFailure = null;
     this.#adopt(stream, track.label || '屏幕共享');

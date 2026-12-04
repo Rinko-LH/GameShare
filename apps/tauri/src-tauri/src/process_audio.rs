@@ -15,8 +15,8 @@ use windows_sys::{
     Win32::{
         Foundation::{HWND, LPARAM},
         UI::WindowsAndMessaging::{
-            EnumWindows, GetAncestor, GetWindow, GetWindowTextW, GetWindowThreadProcessId,
-            IsWindowVisible, GA_ROOT, GW_OWNER,
+            EnumWindows, GetWindow, GetWindowTextW, GetWindowThreadProcessId, IsWindowVisible,
+            GW_OWNER,
         },
     },
 };
@@ -27,7 +27,7 @@ const BUFFER_LIMIT: usize = 9600 * BYTES_PER_FRAME;
 const READ_LIMIT: usize = 2880 * BYTES_PER_FRAME;
 
 extern "C" {
-    fn gs_open_process_audio(pid: u32, capture: *mut *mut c_void) -> i32;
+    fn gs_open_process_audio(pid: u32, exclude: BOOL, capture: *mut *mut c_void) -> i32;
     fn gs_read_process_audio(
         capture: *mut c_void,
         output: *mut i16,
@@ -43,26 +43,25 @@ pub struct AudioApplication {
     title: String,
 }
 
-fn application_for_shared_window(source: &str) -> Option<AudioApplication> {
-    // Chromium's platform window label is window:<HWND>:0. Opaque picker session IDs
-    // and Aura IDs do not identify a Win32 window.
-    let handle = source.strip_prefix("window:")?.strip_suffix(":0")?;
-    let handle = handle.parse::<usize>().ok().filter(|&handle| handle != 0)? as HWND;
-    unsafe {
-        if GetAncestor(handle, GA_ROOT) != handle || IsWindowVisible(handle) == 0 {
-            return None;
-        }
-        let mut pid = 0;
-        if GetWindowThreadProcessId(handle, &mut pid) == 0 || pid == 0 || pid == std::process::id() {
-            return None;
-        }
-        let mut title = [0u16; 512];
-        let len = GetWindowTextW(handle, title.as_mut_ptr(), title.len() as i32);
-        Some(AudioApplication {
-            pid,
-            title: String::from_utf16_lossy(&title[..len as usize]),
+async fn browser_process_id(window: &WebviewWindow) -> Result<u32, String> {
+    let (send, receive) = oneshot::channel();
+    window
+        .with_webview(move |view| {
+            let result = unsafe {
+                let mut pid = 0;
+                view.controller()
+                    .CoreWebView2()
+                    .and_then(|webview| webview.BrowserProcessId(&mut pid))
+                    .map(|()| pid)
+            };
+            let _ = send.send(result.ok().filter(|&pid| pid != 0));
         })
-    }
+        .map_err(|error| error.to_string())?;
+    receive
+        .await
+        .ok()
+        .flatten()
+        .ok_or_else(|| "无法识别 GameShare 的音频进程。".into())
 }
 
 fn audio_applications() -> Vec<AudioApplication> {
@@ -111,14 +110,16 @@ struct Capture {
 }
 
 impl Capture {
-    fn record(&self, pid: u32, ready: oneshot::Sender<Result<(), String>>) {
+    fn record(&self, pid: u32, exclude: bool, ready: oneshot::Sender<Result<(), String>>) {
         let mut handle = std::ptr::null_mut();
-        let result = unsafe { gs_open_process_audio(pid, &mut handle) };
+        let result = unsafe { gs_open_process_audio(pid, i32::from(exclude), &mut handle) };
         if result < 0 {
-            let _ = ready.send(Err(format!(
-                "无法采集所选应用的声音 (0x{:08X})",
-                result as u32
-            )));
+            let source = if exclude {
+                "系统声音"
+            } else {
+                "所选应用的声音"
+            };
+            let _ = ready.send(Err(format!("无法采集{source} (0x{:08X})", result as u32)));
             return;
         }
         if ready.send(Ok(())).is_ok() {
@@ -182,16 +183,20 @@ pub async fn start_application_audio(
     state: State<'_, ProcessAudio>,
     capture_id: u32,
     pid: Option<u32>,
-    window_source: Option<String>,
-) -> Result<AudioApplication, String> {
+    system: bool,
+) -> Result<Option<AudioApplication>, String> {
     super::require_main(&window)?;
-    let application = match (pid, window_source) {
-        (Some(pid), None) => audio_applications().into_iter().find(|app| app.pid == pid),
-        (None, Some(source)) => application_for_shared_window(&source),
-        _ => None,
-    }
-    .ok_or("无法找到所选窗口的音频应用，请重新选择。")?;
-    let pid = application.pid;
+    let (pid, application) = match (pid, system) {
+        (None, true) => (browser_process_id(&window).await?, None),
+        (Some(pid), false) => {
+            let app = audio_applications()
+                .into_iter()
+                .find(|app| app.pid == pid)
+                .ok_or("无法找到所选音频应用，请重新选择。")?;
+            (pid, Some(app))
+        }
+        _ => return Err("无效的音频来源。".into()),
+    };
     let capture = Arc::new(Capture::default());
     {
         let mut captures = state.0.lock().unwrap();
@@ -202,7 +207,7 @@ pub async fn start_application_audio(
     }
     let (ready, result) = oneshot::channel();
     let worker = capture.clone();
-    tauri::async_runtime::spawn_blocking(move || worker.record(pid, ready));
+    tauri::async_runtime::spawn_blocking(move || worker.record(pid, system, ready));
     let result = result
         .await
         .unwrap_or_else(|_| Err("应用音频启动失败。".into()));

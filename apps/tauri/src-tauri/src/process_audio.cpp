@@ -53,7 +53,7 @@ constexpr DWORD sample_rate = 48000;
 }  // namespace
 
 // The caller opens, reads and closes the capture on the same worker thread.
-extern "C" HRESULT gs_open_process_audio(DWORD pid, Capture** result) {
+extern "C" HRESULT gs_open_process_audio(DWORD pid, BOOL exclude, Capture** result) {
   *result = nullptr;
   HRESULT hr = CoInitializeEx(nullptr, COINIT_MULTITHREADED);
   if (FAILED(hr)) return hr;
@@ -72,7 +72,9 @@ extern "C" HRESULT gs_open_process_audio(DWORD pid, Capture** result) {
   AUDIOCLIENT_ACTIVATION_PARAMS parameters{};
   parameters.ActivationType = AUDIOCLIENT_ACTIVATION_TYPE_PROCESS_LOOPBACK;
   parameters.ProcessLoopbackParams.TargetProcessId = pid;
-  parameters.ProcessLoopbackParams.ProcessLoopbackMode = PROCESS_LOOPBACK_MODE_INCLUDE_TARGET_PROCESS_TREE;
+  parameters.ProcessLoopbackParams.ProcessLoopbackMode = exclude
+      ? PROCESS_LOOPBACK_MODE_EXCLUDE_TARGET_PROCESS_TREE
+      : PROCESS_LOOPBACK_MODE_INCLUDE_TARGET_PROCESS_TREE;
   PROPVARIANT options{};
   options.vt = VT_BLOB;
   options.blob.cbSize = sizeof(parameters);

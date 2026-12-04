@@ -6,7 +6,7 @@
 
 ## 采集与观看
 
-使用 WebView2 的共享面板选择窗口或屏幕。窗口共享会尝试自动采集窗口所在应用的声音。自动采集失败时画面继续发送，也可在共享期间通过「选择音频应用」手动指定要传输的应用。画面、麦克风语音与应用音频分别走独立轨道。
+开始共享窗口或整屏后，默认通过 WASAPI 共享系统声音，并排除 GameShare 自己播放的声音。音频采集失败时画面继续发送，可在「选择声音来源」中重试或指定应用。画面、麦克风语音与共享声音分别走独立轨道。
 
 按应用采音依赖 Windows 的进程回环 API。有此需求时建议使用 Windows 11。参见 [Microsoft 的 API 要求](https://learn.microsoft.com/en-us/windows/win32/api/audioclientactivationparams/ns-audioclientactivationparams-audioclient_process_loopback_params)。
 

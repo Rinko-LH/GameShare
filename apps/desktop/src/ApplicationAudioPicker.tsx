@@ -2,11 +2,12 @@ import { useCallback, useEffect, useId, useRef, useState } from 'react';
 import { t } from './i18n';
 import { listAudioApplications, type AudioApplication } from './media/process-audio';
 
-export function ApplicationAudioPicker({ active, muted, disabled, onSelect, onToggleMute }: {
+export function ApplicationAudioPicker({ active, systemActive, muted, disabled, onSelect, onToggleMute }: {
   active: AudioApplication | null;
+  systemActive: boolean;
   muted: boolean;
   disabled: boolean;
-  onSelect: (app: AudioApplication) => Promise<void>;
+  onSelect: (source: number | 'system') => Promise<void>;
   onToggleMute: () => void;
 }) {
   const listId = useId();
@@ -52,12 +53,12 @@ export function ApplicationAudioPicker({ active, muted, disabled, onSelect, onTo
     }
   };
 
-  const select = async (app: AudioApplication) => {
-    if (disabled || pending || active?.pid === app.pid) return;
+  const select = async (source: number | 'system') => {
+    if (disabled || pending || (source === 'system' ? systemActive : active?.pid === source)) return;
     setPending('switching');
     setError(null);
     try {
-      await onSelect(app);
+      await onSelect(source);
       close();
     } catch {
       setError('switchError');
@@ -97,9 +98,9 @@ export function ApplicationAudioPicker({ active, muted, disabled, onSelect, onTo
             void refresh();
           }
         }}>
-        {t(active ? 'share.audioApplication.change' : 'share.audioApplication.choose')}
+        {t(active || systemActive ? 'share.audioApplication.change' : 'share.audioApplication.choose')}
       </button>
-      {active && <button className="btn btn--ghost application-audio__mute" type="button"
+      {(active || systemActive) && <button className="btn btn--ghost application-audio__mute" type="button"
         aria-label={t('share.audioApplication.mute')} aria-pressed={muted}
         title={t(muted ? 'share.audioApplication.unmute' : 'share.audioApplication.mute')}
         disabled={disabled} onClick={onToggleMute}>
@@ -115,19 +116,27 @@ export function ApplicationAudioPicker({ active, muted, disabled, onSelect, onTo
         {pending && <p className="hint hint--dim" role="status">
           {t(pending === 'loading' ? 'share.audioApplication.loading' : 'share.audioApplication.switching')}
         </p>}
-        {applications.length > 0 && <ul className="application-audio__list" aria-label={t('share.audioApplication.label')}>
+        <ul className="application-audio__list" aria-label={t('share.audioApplication.label')}>
+          <li>
+            <button type="button" className="btn btn--tiny application-audio__option"
+              aria-current={systemActive ? 'true' : undefined} aria-disabled={systemActive || !!pending}
+              disabled={disabled || systemActive} onClick={() => void select('system')}>
+              {t('share.systemAudio')}
+              {systemActive && <span className="tag">{t('share.audioApplication.current')}</span>}
+            </button>
+          </li>
           {applications.map(app => {
             const current = app.pid === active?.pid;
             return <li key={app.pid}>
               <button type="button" className="btn btn--tiny application-audio__option"
                 aria-current={current ? 'true' : undefined} aria-disabled={current || !!pending}
-                disabled={disabled || current} onClick={() => void select(app)}>
+                disabled={disabled || current} onClick={() => void select(app.pid)}>
                 {app.title}
                 {current && <span className="tag">{t('share.audioApplication.current')}</span>}
               </button>
             </li>;
           })}
-        </ul>}
+        </ul>
         {error && <p className="hint hint--warn" role="alert">
           {t(error === 'listError' ? 'share.audioApplication.listError' : 'share.audioApplication.switchError')}
         </p>}

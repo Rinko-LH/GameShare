@@ -362,6 +362,7 @@ export default function App() {
     sharePriority,
     hasAudio,
     appAudioEnabled,
+    audioMode,
     audioApplication,
     audioFailure,
     micEnabled,
@@ -1914,16 +1915,17 @@ export default function App() {
                           <p className="share-control-group__status" data-live={appAudioEnabled}>
                             {t(sharing ? shareAudioStatus : 'share.audioBeforeVideo')}
                           </p>
-                          {audioApplication && <p className="share-control-group__status">
-                            {fmt('share.audioSource', { name: audioApplication.title })}
+                          {(audioApplication || (isTauri && hasAudio && audioMode === 'system')) && <p className="share-control-group__status">
+                            {fmt('share.audioSource', { name: audioApplication?.title ?? t('share.systemAudio') })}
                           </p>}
                         </div>
                         {isTauri && <ApplicationAudioPicker key={sharing ? 'sharing' : 'idle'}
                           active={audioApplication} muted={!appAudioEnabled} disabled={busy || !sharing}
-                          onSelect={app => session.selectApplicationAudio(app.pid)}
+                          systemActive={hasAudio && audioMode === 'system'}
+                          onSelect={source => session.selectApplicationAudio(source)}
                           onToggleMute={() => session.setAppAudioEnabled(!appAudioEnabled)} />}
                         {isTauri && audioFailure && (
-                          <p className="hint hint--warn" role="status">{t('share.windowAudioBlocked')}</p>
+                          <p className="hint hint--warn" role="status">{t('share.systemAudioUnavailable')}</p>
                         )}
                         {!isTauri && audioFailure && (
                           <div className="audio-failure" role="alert">
