@@ -18,7 +18,8 @@ const profiles = path.resolve(import.meta.dirname, '../../../.cache/tauri-client
 mkdirSync(profiles, { recursive: true });
 const apps = [];
 const sockets = [];
-const testHardwareEncoding = process.argv.includes('--hardware-encoding');
+const useNativeWindow = process.argv.includes('--native-window');
+const testHardwareEncoding = useNativeWindow || process.argv.includes('--hardware-encoding');
 const captureTitle = testHardwareEncoding || process.argv.includes('--window-capture') ? `GS-Capture-${randomUUID()}` : '';
 const autoSelectTestWindow = testHardwareEncoding || process.argv.includes('--auto-select-test-window');
 let captureProcess;
@@ -52,12 +53,14 @@ async function launch(name, legacy = false) {
     });
   });
   const profile = path.join(profiles, name);
-  const testPicker = autoSelectTestWindow && captureTitle && name === 'guest-1'
+  const testPicker = !useNativeWindow && autoSelectTestWindow && captureTitle && name === 'guest-1'
     ? ` --auto-select-window-capture-source-by-title=${captureTitle}` : '';
+  const fakeMedia = useNativeWindow && name === 'guest-1'
+    ? ' --use-fake-device-for-media-stream --use-fake-ui-for-media-stream' : '';
   const env = legacy
     ? { ...process.env, GAMESHARE_EMBEDDED_SERVER: '0' }
     : { ...process.env, WEBVIEW2_USER_DATA_FOLDER: profile,
-        WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS: `--remote-debugging-port=${port}${testPicker}` };
+        WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS: `--remote-debugging-port=${port}${testPicker}${fakeMedia}` };
   delete env.ELECTRON_RUN_AS_NODE;
   const child = spawn(legacy ? electronExe : exe, legacy
     ? [`--remote-debugging-port=${port}`, `--user-data-dir=${profile}`] : [], {
@@ -199,7 +202,8 @@ async function checkClient() {
     captureProcess = spawn('powershell.exe', [
       '-NoProfile', '-STA', '-ExecutionPolicy', 'Bypass',
       '-File', path.join(import.meta.dirname, 'capture-window.ps1'), '-Title', captureTitle,
-      ...(testHardwareEncoding ? ['-Width', '1280', '-Height', '720'] : []),
+      ...(useNativeWindow ? ['-Width', '1920', '-Height', '1080', '-FullCanvas']
+        : testHardwareEncoding ? ['-Width', '1280', '-Height', '720'] : []),
     ], { stdio: 'ignore' });
   }
   const host = await launch('host');
@@ -215,7 +219,7 @@ async function checkClient() {
       const receiver = [...connections].flatMap(pc => pc.getReceivers()).find(receiver => receiver.track === track);
       const stats = receiver && [...(await receiver.getStats()).values()];
       const video = stats && stats.find(report => report.type === 'inbound-rtp' && report.kind === 'video');
-      return video && { frames: video.framesDecoded, time: video.timestamp };
+      return video && { frames: video.framesDecoded, time: video.timestamp, width: video.frameWidth, height: video.frameHeight };
     };
     window.__shareReception = async (peerId) => {
       const voice = [...document.querySelectorAll('audio[data-audio-role="voice"]')]
@@ -460,7 +464,22 @@ async function checkClient() {
       assert.equal(await guest.evaluate('document.querySelector("[data-video-quality-preset=smooth]").getAttribute("aria-pressed")'), 'true');
     }
     if (useRealCapture && !autoSelectTestWindow) console.log(`在 WebView2 选源窗口中选择测试窗口 ${captureTitle}`);
-    await clickText(guest.evaluate, useRealCapture ? '选择窗口或屏幕' : '测试源');
+    if (useNativeWindow) {
+      await click(guest.evaluate, '[data-video-quality-preset=hd]');
+      await click(guest.evaluate, '[data-native-window-picker]');
+      const fixtureTile = `[...document.querySelectorAll('[data-native-window]')]
+        .find(button => button.title === ${JSON.stringify(captureTitle)})`;
+      await until(() => guest.evaluate(`Boolean(${fixtureTile})`), 'list the native fixture window');
+      await guest.evaluate(`${fixtureTile}.scrollIntoView({ block: 'nearest' })`);
+      await until(() => guest.evaluate(`${fixtureTile}?.querySelector('[data-native-capture-preview]')?.naturalWidth > 0`),
+        'the native picker loads a thumbnail before a tile is selected');
+      await guest.evaluate(`${fixtureTile}.click()`);
+      assert.equal(await guest.evaluate(`Boolean(${query(previewVideo)})`), false, 'Selecting a preview must not share video');
+      await click(guest.evaluate, '[data-start-native-capture]');
+    } else {
+      if (!legacy) await click(guest.evaluate, '[data-share-more] > summary');
+      await clickText(guest.evaluate, useRealCapture ? '选择窗口或屏幕' : '测试源');
+    }
     try {
       await until(() => guest.evaluate('Array.from(document.querySelectorAll("button")).some(b => b.textContent.trim() === "停止共享" && b.getClientRects().length)'),
         `guest ${i} is sharing`, useRealCapture ? 90000 : undefined);
@@ -493,7 +512,10 @@ async function checkClient() {
       await until(() => guest.evaluate(`${query(previewVideo)}?.videoWidth > 0`), 'local preview displays live video automatically');
       assert.equal(await guest.evaluate(`${query(previewVideo)}.muted`), true);
       assert.equal(await guest.evaluate(`Boolean(${query('[data-local-preview-toggle], #local-share-preview')})`), false);
-      if (useRealCapture) {
+      if (useNativeWindow) {
+        assert.deepEqual(await guest.evaluate(`[${query(previewVideo)}.videoWidth, ${query(previewVideo)}.videoHeight]`), [1920, 1080]);
+        console.log('PASS: native Windows Graphics Capture produced a 1080p local video track');
+      } else if (useRealCapture) {
         assert.equal(await guest.evaluate(`${query(previewVideo)}.srcObject.getVideoTracks()[0].getSettings().displaySurface`), 'window');
         console.log('PASS: selected Windows test window captured by the real WebView2 API');
       }
@@ -527,7 +549,7 @@ async function checkClient() {
           return out?.encoded > 0 && inbound?.frames > 20;
         }, 'viewer decodes the live window capture');
         const start = await sample();
-        await sleep(5000);
+        await sleep(useNativeWindow ? 15000 : 5000);
         const end = await sample();
         const fps = (index, field) => Number.isFinite(start[index]?.[field]) && Number.isFinite(end[index]?.[field])
           ? Math.round((end[index][field] - start[index][field]) * 10000 / (end[index].time - start[index].time)) / 10
@@ -536,9 +558,36 @@ async function checkClient() {
           decoded: fps(1, 'frames'), senderLimit: end[0]?.limit, limitation: end[0]?.reason };
         assert.equal(measured.senderLimit, 30, JSON.stringify(measured));
         assert.ok(measured.decoded >= 24, JSON.stringify(measured));
+        if (useNativeWindow) {
+          assert.ok(measured.encoded >= 27 && measured.decoded >= 27, JSON.stringify(measured));
+          assert.deepEqual([end[1]?.width, end[1]?.height], [1920, 1080]);
+          const readPixel = () => hostEval(`(() => {
+            const canvas = document.createElement('canvas');
+            canvas.width = canvas.height = 1;
+            const context = canvas.getContext('2d');
+            context.drawImage(${video}, 20, 20, 1, 1, 0, 0, 1, 1);
+            return Array.from(context.getImageData(0, 0, 1, 1).data).join(',');
+          })()`);
+          const firstPixel = await readPixel();
+          await until(async () => await readPixel() !== firstPixel, 'native WGC delivers changing pixels to the receiver');
+        }
         console.log('PASS: measured 30 fps window share', measured);
         if (testHardwareEncoding) {
-          const { codec, encoder, hardware } = end[0];
+          let encoderSample = end[0];
+          if (useNativeWindow && encoderSample?.hardware === undefined) {
+            // Chromium hides the encoder stats unless the document has an active browser capture.
+            // The test-only fake device enables stats exposure without sharing another track.
+            await guest.evaluate('navigator.mediaDevices.getUserMedia({ audio: true }).then(stream => { window.__statsMedia = stream; })');
+            try {
+              encoderSample = await until(async () => {
+                const [out] = await sample();
+                return out?.hardware !== undefined && out;
+              }, 'encoder stats exposed with the fake capture device');
+            } finally {
+              await guest.evaluate('window.__statsMedia?.getTracks().forEach(track => track.stop())');
+            }
+          }
+          const { codec, encoder, hardware } = encoderSample;
           const encoding = JSON.stringify({ codec, encoder, hardware });
           assert.equal(codec, 'video/H264', encoding);
           assert.equal(hardware, true, encoding);
@@ -550,9 +599,23 @@ async function checkClient() {
         await clickText(guest.evaluate, '诊断日志');
         await clickText(guest.evaluate, '仅复制文本');
         const report = await until(() => guest.evaluate('window.__captureReport'), 'copy capture diagnostics');
-        assert.match(report, /Capture window .*track setting 30 fps .*delivered (?:\d+|\?) fps/);
+        assert.match(report, useNativeWindow
+          ? /Capture window \(WGC\) · 1920×1080 .*track setting 30 fps .*delivered \d+ fps/
+          : /Capture window .*track setting 30 fps .*delivered (?:\d+|\?) fps/);
         assert.match(report, /Video to .*encoder input \d+ fps .*encoded \d+ fps .*sender limit 30 fps/);
         await click(guest.evaluate, '.log-dialog__header button:last-child');
+        if (useNativeWindow) {
+          assert.ok(captureProcess.kill(), 'close the captured test window');
+          await until(() => captureProcess.exitCode !== null || captureProcess.signalCode !== null, 'the captured window process exits');
+          try {
+            await until(() => guest.evaluate(`!${query(previewVideo)}`), 'native capture stops when its window closes');
+          } catch (error) {
+            console.error(await guest.evaluate(`({ track: ${query(previewVideo)}?.srcObject?.getVideoTracks()[0]?.readyState,
+              log: document.querySelector('.logs')?.textContent.slice(-1500) })`));
+            throw error;
+          }
+          console.log('PASS: closing the native window stops the share');
+        }
       }
     }
     if (i === 2) {

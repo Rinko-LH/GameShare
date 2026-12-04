@@ -1,13 +1,18 @@
-param([string]$Title, [int]$Width = 540, [int]$Height = 340)
+param([string]$Title, [int]$Width = 540, [int]$Height = 340, [switch]$FullCanvas)
 
 Add-Type -AssemblyName System.Windows.Forms
 Add-Type -AssemblyName System.Drawing
 $window = New-Object System.Windows.Forms.Form
 $window.Text = $Title
-$window.Size = New-Object System.Drawing.Size($Width, $Height)
 $window.StartPosition = 'Manual'
 $window.Location = New-Object System.Drawing.Point(8, 8)
-$window.TopMost = $true
+if ($FullCanvas) {
+    $window.FormBorderStyle = 'None'
+    $window.Location = New-Object System.Drawing.Point(0, 0)
+} else {
+    $window.TopMost = $true
+}
+$window.Size = New-Object System.Drawing.Size($Width, $Height)
 $label = New-Object System.Windows.Forms.Label
 $label.Dock = 'Fill'
 $label.TextAlign = 'MiddleCenter'
