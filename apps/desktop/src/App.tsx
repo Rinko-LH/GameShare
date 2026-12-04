@@ -31,7 +31,7 @@ import { readVoicePreferences } from './voice-settings';
 import { prepareSelectedMediaIp } from './media/uu-permission';
 import { readNicknamePreference } from './nickname-preference';
 import { DEFAULT_CONNECTION_CONFIG, readConnectionConfig, saveConnectionConfig, type ConnectionConfig } from './connection-config';
-import { createInvitation, resolveInvitationConfig, parseInvitation } from './invitations';
+import { createInvitation, resolveInvitationConfig, parseInvitation, selectDirectInvitationAddress, signalingInstance } from './invitations';
 import { getLang, setLang, useI18n, fmt, type I18nKey } from './i18n';
 
 /* 状态文案存 i18n key，使用处经 t() 取当前语言 */
@@ -416,13 +416,14 @@ export default function App() {
   /** 内置隧道就绪后的邀请入口；媒体策略单独配置。 */
   const tunnelUrl = tunnel?.state === 'running' ? tunnel.url : null;
 
-  /** 本机候选只用于邀请地址选择，不能代替朋友侧的可达性验证。 */
-  const publicServerUrls = [...(embeddedServer?.publicV4Urls ?? []), ...(embeddedServer?.publicV6Urls ?? [])];
-  const directServerUrls = [...new Set([...(embeddedServer?.lanUrls ?? []), ...publicServerUrls])];
-  const autoSelectDirectAddress = directServerUrls.length === 1 || (isTauri && connectionConfig.mediaPolicy !== 'local-auto');
-  const defaultDirectAddress = autoSelectDirectAddress ? directServerUrls[0] ?? null : null;
+  /** 直连邀请的候选由来宾探测，首个地址保留给旧版邀请解析器。 */
+  const directServerUrls = useMemo(() => [...new Set([
+    ...(embeddedServer?.lanUrls ?? []), ...(embeddedServer?.publicV4Urls ?? []), ...(embeddedServer?.publicV6Urls ?? []),
+  ])], [embeddedServer]);
+  const defaultDirectAddress = isTauri || directServerUrls.length === 1 ? directServerUrls[0] ?? null : null;
   const inviteAddress = inRoom && !/^https?:\/\/(?:localhost|127\.0\.0\.1|\[::1\])(?::\d+)?(?:\/|$)/i.test(serverUrl) ? serverUrl
     : connectionConfig.signaling === 'cloudflare' ? tunnelUrl
+    : connectionConfig.signaling === 'ip' && isTauri ? defaultDirectAddress
     : selectedInviteAddress ?? (connectionConfig.signaling === 'ip' ? defaultDirectAddress : null);
   const validInviteAddress = (() => {
     if (!inviteAddress) return null;
@@ -675,9 +676,20 @@ export default function App() {
 
   const copyInvite = useCallback(async (): Promise<void> => {
     if (!room || !validInviteAddress) return;
-    const code = createInvitation(validInviteAddress, room.roomCode, connectionConfig);
-    const text = `${t('room.inviteInstructions')}\n${code}`;
-    const copied = await writeClipboard(text);
+    let copied = false;
+    try {
+      const direct = isTauri && connectionConfig.signaling === 'ip'
+        ? {
+            instance: await signalingInstance(session.serverUrl, AbortSignal.timeout(3500)),
+            candidates: directServerUrls,
+          }
+        : undefined;
+      if (session.getState().room?.roomCode !== room.roomCode) return;
+      const code = createInvitation(validInviteAddress, room.roomCode, connectionConfig, direct);
+      copied = await writeClipboard(`${t('room.inviteInstructions')}\n${code}`);
+    } catch (error) {
+      session.pushLog(ShareSession.describeError(error));
+    }
     setInviteCopyStatus(copied ? 'copied' : 'failed');
     if (copiedTimer.current) clearTimeout(copiedTimer.current);
     copiedTimer.current = setTimeout(() => setInviteCopyStatus(null), 2000);
@@ -686,7 +698,7 @@ export default function App() {
     } else {
       session.pushLog('邀请复制失败，请重试');
     }
-  }, [room, validInviteAddress, connectionConfig, session, t, writeClipboard]);
+  }, [room, validInviteAddress, connectionConfig, directServerUrls, isTauri, session, t, writeClipboard]);
 
   // All invitation entry points share policy validation before opening any connection.
   const joinModeInvitation = useCallback(async (text: string) => {
@@ -695,14 +707,12 @@ export default function App() {
     if (invite?.error) throw new Error(invite.error);
     if (!invite?.server || !invite.room) throw new Error('未识别到完整邀请，请粘贴整段 GS3 / GS1 / GS2 邀请。');
     const config = resolveInvitationConfig(invite, isTauri ? guestConnectionConfig : savedConnectionConfig);
-    const target = normalizeSignalingAddress(invite.server);
     setPendingInvitation(text);
     setConnectionRole('guest');
     if (!isTauri) {
       setSavedConnectionConfig(config);
       saveConnectionConfig(config);
     }
-    setServerUrl(target);
     setConnectionError(null);
     if (!invite.config && !invite.mode && !invite.mediaPolicy) session.pushLog('旧邀请未携带连接策略，将沿用当前配置，请确认与房主一致。');
     const selected = config.mediaPolicy === 'selected-ip-experimental';
@@ -711,6 +721,10 @@ export default function App() {
       if (!selectedMediaIp || !status?.mediaAddresses.some(item => item.address === selectedMediaIp)) throw new Error('请先选择你自己电脑上有效的媒体 IP，再点击加入。');
       await prepareSelectedMediaIp(selectedMediaIp);
     }
+    const target = invite.direct
+      ? await selectDirectInvitationAddress(invite.direct)
+      : normalizeSignalingAddress(invite.server);
+    setServerUrl(target);
     session.configureMediaIp(selected ? selectedMediaIp : null);
     await session.connectAndWait(target, config.mediaPolicy !== 'internet-auto');
     await session.joinRoom(invite.room, nickname);

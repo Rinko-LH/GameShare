@@ -193,6 +193,7 @@ const ZH = {
   'conn.inviteAddress': '房间邀请地址',
   'conn.chooseInviteAddress': '请选择朋友能访问的地址',
   'conn.noInviteAddress': '没有可用地址，请连接网络后刷新。',
+  'conn.directIpAutomaticHint': '邀请会附带本机的候选 IP，朋友加入时自动选择可达地址。',
   'conn.inviteAddressPlaceholder': 'https://你的域名 或 http://公网IP:外网端口',
 
   /* 房间 */
@@ -572,6 +573,7 @@ const EN: Dict = {
   'conn.inviteAddress': 'Room invite address',
   'conn.chooseInviteAddress': 'Select an address your friends can reach',
   'conn.noInviteAddress': 'No addresses available. Connect to a network and refresh.',
+  'conn.directIpAutomaticHint': 'The invitation includes your IP addresses so guests can connect to a reachable one automatically.',
   'conn.inviteAddressPlaceholder': 'https://your-domain or http://public-IP:port',
 
   'room.title': 'Room',

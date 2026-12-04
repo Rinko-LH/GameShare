@@ -274,7 +274,8 @@ async function checkClient() {
     assert.equal(tunnel.state, 'stopped');
     assert.equal(tunnel.available, true);
   } else {
-    await fill(hostEval, '[data-room-address=local]', address);
+    assert.equal(await hostEval('document.querySelector("[data-room-address=local]")'), null,
+      'Direct IP hosting does not require choosing an adapter');
   }
   await clickText(hostEval, '创建房间');
   let room;
@@ -349,6 +350,12 @@ async function checkClient() {
   assert.equal(decoded.room, room);
   assert.equal(decoded.signaling, useCloudflare ? 'cloudflare' : 'ip');
   assert.equal(decoded.mediaPolicy, 'internet-auto');
+  const unreachableAddress = new URL(decoded.server);
+  if (!useCloudflare) {
+    assert.match(decoded.direct.instance, /^\d{1,20}$/);
+    assert.ok(decoded.direct.candidates.includes(address));
+    unreachableAddress.hostname = '192.0.2.1';
+  }
   await screenshot(hostEval, 'room-on-sharing-tab');
   await click(hostEval, '#sidebar-tab-room');
   await until(() => hostEval('document.querySelector(".room-panel .members")?.getClientRects().length'), 'the room connection tab retains its member list');
@@ -370,7 +377,10 @@ async function checkClient() {
       assert.equal(await guest.evaluate('Boolean(document.querySelector(\'[data-media-policy="local-auto"]\'))'), false);
     }
     const savedConfig = await guest.evaluate('localStorage.getItem("gs.connectionConfig")');
-    await fill(guest.evaluate, '[data-invitation]', invitation);
+    const guestInvitation = !legacy && !useCloudflare
+      ? `GS3.${Buffer.from(JSON.stringify({ ...decoded, server: unreachableAddress.origin })).toString('base64')}`
+      : invitation;
+    await fill(guest.evaluate, '[data-invitation]', guestInvitation);
     if (legacy) await clickText(guest.evaluate, '连接并加入');
     else {
       assert.equal(await guest.evaluate('Boolean(document.querySelector(".connection-network, .connection-manual"))'), false);

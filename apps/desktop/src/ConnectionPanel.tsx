@@ -96,6 +96,7 @@ export function ConnectionPanel(props: Props) {
         if (!props.mediaIp || !status?.mediaAddresses.some(item => item.address === props.mediaIp)) throw new Error('请先选择当前电脑上有效的媒体 IP。');
       }
       if (create && !cloud) {
+        if (isTauri && signaling === 'ip' && !addresses.length) throw new Error(t('conn.noInviteAddress'));
         if (!props.inviteAddress?.trim()) throw new Error('请先选择或填写朋友可访问的房间地址。');
         normalizeSignalingAddress(props.inviteAddress);
         if (signaling === 'ip' && !addresses.includes(props.inviteAddress)) throw new Error('所选 IP 已不可用，请刷新地址并重新选择。');
@@ -184,7 +185,9 @@ export function ConnectionPanel(props: Props) {
           </select>
         </label>}
         {!props.joined && !joining && !cloud && <>
-          <RoomAddressField source={signaling === 'external' ? 'external' : 'local'} addresses={addresses} value={props.inviteAddress} onChange={props.onInviteAddress} disabled={locked} hideLocalLabel={isTauri} externalHint={isTauri ? t('conn.publicForwardingHint') : undefined} />
+          {isTauri && signaling === 'ip'
+            ? <p className="hint">{t(addresses.length ? 'conn.directIpAutomaticHint' : 'conn.noInviteAddress')}</p>
+            : <RoomAddressField source={signaling === 'external' ? 'external' : 'local'} addresses={addresses} value={props.inviteAddress} onChange={props.onInviteAddress} disabled={locked} hideLocalLabel={isTauri} externalHint={isTauri ? t('conn.publicForwardingHint') : undefined} />}
           {signaling === 'ip' && <button className="btn btn--tiny" type="button" disabled={locked} onClick={refresh}>{t('ip.refresh')}</button>}
         </>}
       </OptionGroup>}

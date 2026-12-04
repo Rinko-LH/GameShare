@@ -410,6 +410,7 @@ fn spawn(listener: TcpListener, dual: bool, instance: u64) -> Server {
             let rooms = rooms.lock().unwrap();
             Json(
                 json!({"ok": true, "service": "game-share-signaling", "protocolVersion": 1, "instance": instance,
+                "instanceId": instance.to_string(),
                 "rooms": rooms.by_code.len(), "peers": rooms.membership.len(),
                 "uptimeSec": started.elapsed().as_secs(), "turn": {"enabled": false}}),
             )

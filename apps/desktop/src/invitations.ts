@@ -10,12 +10,68 @@ export interface Invitation {
   signaling?: 'ip' | 'cloudflare';
   error?: string;
   config?: ConnectionConfig;
+  direct?: DirectInvitation;
 }
 
-export function createInvitation(server: string, room: string, config: ConnectionConfig): string {
+interface DirectInvitation {
+  instance: string;
+  candidates: string[];
+}
+
+const MAX_DIRECT_CANDIDATES = 16;
+
+function directCandidates(server: string, candidates: string[]): string[] {
+  const primary = new URL(server);
+  return [...new Set([server, ...candidates].flatMap(address => {
+    try {
+      const url = new URL(address);
+      const ip = url.hostname.startsWith('[') || /^(?:\d{1,3}\.){3}\d{1,3}$/.test(url.hostname);
+      return ip && url.protocol === primary.protocol && url.port === primary.port &&
+        !url.username && !url.password && url.href === url.origin + '/' ? [url.origin] : [];
+    } catch { return []; }
+  }))].slice(0, MAX_DIRECT_CANDIDATES);
+}
+
+export async function signalingInstance(server: string, signal: AbortSignal): Promise<string> {
+  const response = await fetch(new URL('/health', server), {
+    signal, cache: 'no-store', credentials: 'omit', redirect: 'error',
+  });
+  if (!response.ok) throw new Error('无法读取房主信令服务信息。');
+  const health = await response.json();
+  if (health?.ok === true && health.service === 'game-share-signaling') {
+    if (typeof health.instanceId === 'string' && /^\d{1,20}$/.test(health.instanceId)) return health.instanceId;
+    // A running server from an earlier build may still be shared by this instance.
+    if (Number.isInteger(health.instance) && health.instance >= 0) return String(health.instance);
+  }
+  throw new Error('无法识别房主信令服务。');
+}
+
+export async function selectDirectInvitationAddress(direct: DirectInvitation): Promise<string> {
+  const pending = new AbortController();
+  const timeout = setTimeout(() => pending.abort(), 3500);
+  try {
+    return await Promise.any(direct.candidates.map(async address => {
+      if (await signalingInstance(address, pending.signal) !== direct.instance) {
+        throw new Error('信令服务与邀请不匹配。');
+      }
+      return address;
+    }));
+  } catch {
+    throw new Error('没有找到可连接的房主 IP。请确认你与房主在同一局域网或已完成虚拟组网，或者请房主提供可达的公网入口。');
+  } finally {
+    clearTimeout(timeout);
+    pending.abort();
+  }
+}
+
+export function createInvitation(server: string, room: string, config: ConnectionConfig, direct?: DirectInvitation): string {
   const parsed = parseConnectionConfig(config);
   if (!parsed || !server.trim() || !/^[A-Z0-9]{6}$/i.test(room)) throw new Error('房间配置或邀请地址无效。');
-  return `GS3.${btoa(JSON.stringify({ server: normalizeSignalingAddress(server), room: room.toUpperCase(), ...parsed }))}`;
+  const normalized = normalizeSignalingAddress(server);
+  const connection = direct && parsed.signaling === 'ip'
+    ? { direct: { instance: direct.instance, candidates: directCandidates(normalized, direct.candidates) } }
+    : {};
+  return `GS3.${btoa(JSON.stringify({ server: normalized, room: room.toUpperCase(), ...parsed, ...connection }))}`;
 }
 
 export function resolveInvitationConfig(invite: Invitation, fallback: ConnectionConfig): ConnectionConfig {
@@ -40,7 +96,18 @@ export function parseInvitation(raw: string): Invitation | null {
       const config = parseConnectionConfig(obj);
       if (!config) return { error: '邀请的信令方式或音视频策略不受支持，请更新客户端或让房主重发邀请。' };
       if (typeof obj.server !== 'string' || !obj.server.trim() || typeof obj.room !== 'string' || !/^[A-Z0-9]{6}$/i.test(obj.room)) return { error: '邀请缺少有效的房间地址或房间码，请让房主重新复制。' };
-      return { server: normalizeSignalingAddress(obj.server), room: obj.room.toUpperCase(), config };
+      const server = normalizeSignalingAddress(obj.server);
+      const invitation: Invitation = { server, room: obj.room.toUpperCase(), config };
+      if (config.signaling === 'ip' && obj.direct !== undefined) {
+        const direct = obj.direct as Partial<DirectInvitation> | null;
+        if (!direct || typeof direct.instance !== 'string' || !/^\d{1,20}$/.test(direct.instance) ||
+            !Array.isArray(direct.candidates) || direct.candidates.length > MAX_DIRECT_CANDIDATES ||
+            !direct.candidates.every(address => typeof address === 'string')) throw new Error('invalid direct invitation');
+        const candidates = directCandidates(server, direct.candidates);
+        if (!candidates.length) throw new Error('missing direct candidates');
+        invitation.direct = { instance: direct.instance, candidates };
+      }
+      return invitation;
     } catch { return { error: '邀请已损坏或地址无效，请复制完整的 GS3 邀请重新加入。' }; }
   }
   const version = /GS2\./.test(text) ? 2 : 1;
