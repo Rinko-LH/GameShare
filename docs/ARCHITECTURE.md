@@ -38,6 +38,6 @@ Rust [内置信令](../apps/tauri/src-tauri/src/signaling.rs)默认监听 `8080`
 
 窗口和屏幕视频由 [CaptureManager](../apps/desktop/src/media/CaptureManager.ts) 发起 WebView2 的共享选择面板。应用音频通过 [Windows 进程回环](../apps/tauri/src-tauri/src/process_audio.cpp)捕获，采集失败时可保留视频并手动指定音频应用。麦克风由 [MicCapture](../apps/desktop/src/media/MicCapture.ts) 管理。按住说话切换语音轨的发送启用状态，原生热键实现位于 [voice.rs](../apps/tauri/src-tauri/src/voice.rs)。
 
-[独立浮窗](../apps/desktop/src/tauri-tiles.ts)通过本机的 WebRTC 连接接收主 WebView 转发的视频。Tauri 窗口事件交换本机 SDP 和窗口控制信息，语音和共享声音由主窗口统一播放。这样切换布局或关闭浮窗时，可以沿用主窗口中的播放和音量状态。
+[独立浮窗](../apps/desktop/src/tauri-tiles.ts)由主 WebView 打开为同源窗口，直接播放主 WebView 收到的房间视频轨道，省去本机二次编码。Tauri 窗口事件同步浮窗的观看状态和控制操作，语音和共享声音由主窗口统一播放。切换布局或关闭浮窗时，可以沿用主窗口中的播放和音量状态。
 
 更早的 Electron 实现细节与取证记录见[上游架构文档](archive/upstream-electron/docs/ARCHITECTURE.md)。

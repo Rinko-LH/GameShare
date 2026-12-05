@@ -370,6 +370,7 @@ export interface GameShareApi {
    */
   floatTiles: {
     setVideoTracks?(tracks: ReadonlyMap<string, MediaStreamTrack>): void;
+    watchVideoTrack?(label: string, view: Window, update: (track: MediaStreamTrack | null) => void): (() => void) | undefined;
     onVolumeRequest(callback: (data: { peerId: string; volume: number; channel?: 'voice' | 'share' }) => void): () => void;
     getStatus(): Promise<FloatTilesStatus>;
     /**

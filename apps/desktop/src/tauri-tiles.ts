@@ -52,8 +52,6 @@ export function watchFloatOpacity(callback: (opacity: number) => void): () => vo
 
 export type TileSignal =
   | { kind: 'ready' | 'mute' | 'mute-voice' | 'toggle-picture' }
-  | { kind: 'offer'; description: RTCSessionDescriptionInit; peer: FloatTilePeer }
-  | { kind: 'answer'; description: RTCSessionDescriptionInit }
   | { kind: 'peer'; peer: FloatTilePeer }
   | { kind: 'speaking'; revision: number; players: readonly SpeakingPlayer[] }
   | { kind: 'playback-quality'; mode: FloatPlaybackQuality }
@@ -65,8 +63,8 @@ interface Tile {
   track: MediaStreamTrack | null;
   playbackQuality?: FloatPlaybackQuality;
   closing?: boolean;
-  connection?: RTCPeerConnection;
-  sender?: RTCRtpSender;
+  view: Window;
+  setTrack?: (track: MediaStreamTrack | null) => void;
 }
 
 class Listeners<T> {
@@ -78,30 +76,6 @@ class Listeners<T> {
   emit(value: T): void {
     for (const callback of this.callbacks) callback(value);
   }
-}
-
-export async function localTileDescription(peer: RTCPeerConnection, description: RTCSessionDescriptionInit): Promise<RTCSessionDescriptionInit> {
-  await peer.setLocalDescription(description);
-  if (peer.iceGatheringState !== 'complete') {
-    await new Promise<void>((resolve, reject) => {
-      const timeout = setTimeout(() => finish(new Error('等待浮窗 ICE 超时')), 6000);
-      const check = () => {
-        if (peer.iceGatheringState === 'complete') finish();
-        if (peer.signalingState === 'closed') finish(new Error('浮窗连接已关闭'));
-      };
-      function finish(error?: Error) {
-        clearTimeout(timeout);
-        peer.removeEventListener('icegatheringstatechange', check);
-        peer.removeEventListener('signalingstatechange', check);
-        if (error) reject(error);
-        else resolve();
-      }
-      peer.addEventListener('icegatheringstatechange', check);
-      peer.addEventListener('signalingstatechange', check);
-      check();
-    });
-  }
-  return peer.localDescription!.toJSON();
 }
 
 export const sendTileSignal = (label: string, message: TileSignal) =>
@@ -162,7 +136,6 @@ export class TauriTiles {
   }
 
   private remove(label: string): void {
-    this.tiles.get(label)?.connection?.close();
     this.tiles.delete(label);
   }
 
@@ -192,20 +165,18 @@ export class TauriTiles {
         const tile = [...this.tiles.values()].find((candidate) => candidate.peer.peerId === peer.peerId);
         if (tile) {
           tile.peer = peer;
-          if (tile.connection) await sendTileSignal(tile.label, { kind: 'peer', peer });
+          if (tile.setTrack) await sendTileSignal(tile.label, { kind: 'peer', peer });
           continue;
         }
         const slots = new Set([...this.tiles.values()].map((entry) => entry.slot));
         const slot = [0, 1, 2, 3, 4, 5, 6].find((index) => !slots.has(index));
         if (slot === undefined) break;
         const label = `tile-${++this.serial}`;
-        this.tiles.set(label, { label, peer, slot, track: this.tracks.get(peer.peerId) ?? null });
-        try {
-          await native('open_tile', { label, title: peer.name, slot });
-        } catch (error) {
-          this.remove(label);
-          throw error;
-        }
+        const url = new URL('/index.html', window.location.href);
+        url.search = new URLSearchParams({ floatTile: label, title: peer.name, slot: String(slot) }).toString();
+        const view = window.open(url, '_blank', 'popup');
+        if (!view) throw new Error('无法创建浮窗');
+        this.tiles.set(label, { label, peer, slot, track: this.tracks.get(peer.peerId) ?? null, view });
       }
       const status = this.status();
       this.statuses.emit(status);
@@ -221,14 +192,12 @@ export class TauriTiles {
       const track = this.tracks.get(tile.peer.peerId) ?? null;
       if (track === tile.track) continue;
       tile.track = track;
-      void tile.sender?.replaceTrack(track).catch((error) => {
-        if (this.tiles.has(tile.label)) console.error('浮窗视频轨更换失败', error);
-      });
+      tile.setTrack?.(track);
     }
   }
 
   private sendSpeaking(tile: Tile): void {
-    if (!tile.connection || tile.closing) return;
+    if (!tile.setTrack || tile.closing) return;
     void sendTileSignal(tile.label, this.speaking).catch((error) => {
       if (!tile.closing && this.tiles.has(tile.label)) console.error('浮窗说话状态同步失败', error);
     });
@@ -249,20 +218,8 @@ export class TauriTiles {
       this.volume.emit({ peerId: tile.peer.peerId, volume: Math.min(1, Math.max(0, message.volume)), channel: message.channel });
     }
     if (message.kind === 'ready') {
-      tile.connection?.close();
-      const connection = new RTCPeerConnection({ iceServers: [] });
-      tile.connection = connection;
       this.sendSpeaking(tile);
-      const transceiver = connection.addTransceiver('video', { direction: 'sendonly' });
-      tile.sender = transceiver.sender;
-      if (tile.track) await tile.sender.replaceTrack(tile.track);
-      const description = await localTileDescription(connection, await connection.createOffer());
-      if (tile.connection === connection && this.tiles.has(label)) {
-        await sendTileSignal(label, { kind: 'offer', description, peer: tile.peer });
-      }
-    }
-    if (message.kind === 'answer' && tile.connection?.signalingState === 'have-local-offer') {
-      await tile.connection.setRemoteDescription(message.description);
+      await sendTileSignal(label, { kind: 'peer', peer: tile.peer });
     }
   }
 
@@ -305,6 +262,15 @@ export class TauriTiles {
     onTogglePictureRequest: this.togglePicture.subscribe,
     onVolumeRequest: this.volume.subscribe,
     setVideoTracks: (tracks) => this.updateTracks(tracks),
+    watchVideoTrack: (label, view, update) => {
+      const tile = this.tiles.get(label);
+      if (!tile || tile.view !== view || tile.closing) return;
+      tile.setTrack = update;
+      update(tile.track);
+      return () => {
+        if (tile.setTrack === update) tile.setTrack = undefined;
+      };
+    },
     setSpeakingPlayers: (players) => {
       this.speaking = { kind: 'speaking', revision: this.speaking.revision + 1, players };
       for (const tile of this.tiles.values()) this.sendSpeaking(tile);

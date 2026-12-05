@@ -138,16 +138,18 @@ const click = (evaluate, selector) => evaluate(`(() => {
   if (button.disabled) throw new Error('Disabled control: ' + ${JSON.stringify(selector)});
   button.click();
 })()`);
-async function clickScreenPoint(evaluate, selector) {
+async function clickScreenPoint(evaluate, selector, clicks = 1) {
   await evaluate.send('Page.bringToFront');
   const { x, y } = await evaluate(`(() => {
-    const button = ${query(selector)};
-    if (!button || button.disabled) throw new Error('Unavailable control: ' + ${JSON.stringify(selector)});
-    const { x, y, width, height } = button.getBoundingClientRect();
+    const target = ${query(selector)};
+    if (!target || target.disabled) throw new Error('Unavailable click target: ' + ${JSON.stringify(selector)});
+    const { x, y, width, height } = target.getBoundingClientRect();
     return { x: x + width / 2, y: y + height / 2 };
   })()`);
-  await evaluate.send('Input.dispatchMouseEvent', { type: 'mousePressed', x, y, button: 'left', clickCount: 1 });
-  await evaluate.send('Input.dispatchMouseEvent', { type: 'mouseReleased', x, y, button: 'left', clickCount: 1 });
+  for (let clickCount = 1; clickCount <= clicks; clickCount += 1) {
+    await evaluate.send('Input.dispatchMouseEvent', { type: 'mousePressed', x, y, button: 'left', clickCount });
+    await evaluate.send('Input.dispatchMouseEvent', { type: 'mouseReleased', x, y, button: 'left', clickCount });
+  }
 }
 async function pressKey(evaluate, key, windowsVirtualKeyCode) {
   const params = { key, code: key, windowsVirtualKeyCode };
@@ -801,7 +803,8 @@ async function checkClient() {
     assert.equal(rates.length, 3, 'sample all three outbound video routes');
     return Math.round(rates.reduce((total, rate) => total + rate, 0));
   };
-  const isEnlarged = (tile) => tile(`${query(floatControl('enlarge'))}.getAttribute('aria-pressed') === 'true'`);
+  const floatPicture = '.tilewin__video';
+  const isEnlarged = (tile) => tile(`Boolean(${query('.tilewin--tauri[data-enlarged="true"]')})`);
   const bounds = (tile) => tile('[screenX, screenY, innerWidth, innerHeight]');
   const firstBounds = await bounds(firstTile);
   const secondBounds = await bounds(secondTile);
@@ -811,18 +814,27 @@ async function checkClient() {
     await until(() => firstSenderHasFloatQuality(originalQuality), 'only the float viewer receives the bandwidth-saving cap');
     await until(async () => (await sample(firstTile)).width < 1280, 'the sender actually reduces the decoded video dimensions');
   }
-  await click(firstTile, floatControl('enlarge'));
-  await until(async () => await isEnlarged(firstTile) && (await bounds(firstTile))[2] > firstBounds[2], 'one click enlarges the first float');
-  const largerQuality = await until(async () => {
-    const mode = await firstTileQuality();
-    return videoCaps[mode] > videoCaps[originalQuality] && mode;
-  }, 'enlarging automatically selects a higher size tier');
-  if (!captureTitle) await until(() => firstSenderHasFloatQuality(largerQuality), 'the sender applies the larger viewport tier');
-  await click(secondTile, floatControl('enlarge'));
+  await clickScreenPoint(firstTile, floatPicture);
+  assert.deepEqual(await bounds(firstTile), firstBounds, 'a single click at the hint keeps the original bounds');
+  await clickScreenPoint(firstTile, floatPicture, 2);
+  await until(async () => await isEnlarged(firstTile) && (await bounds(firstTile))[2] > firstBounds[2], 'a double click enlarges the first float');
+  await until(async () => await firstTileQuality() === 'default', 'temporary enlargement requests shared quality');
+  if (!captureTitle) await until(() => firstSenderHasFloatQuality('default'), 'the sender removes the floating window limits');
+  await until(() => firstTile(`(async () => {
+    const video = ${query(floatPicture)};
+    const track = video.srcObject?.getVideoTracks()[0];
+    const inbound = track && await window.opener.__inboundVideo(track);
+    return inbound?.frames > 0 && video.videoWidth === inbound.width && video.videoHeight === inbound.height;
+  })()`), 'the enlarged float plays the original room video track at its decoded resolution');
+  await clickScreenPoint(secondTile, floatPicture, 2);
   await until(async () => await isEnlarged(secondTile) && !await isEnlarged(firstTile), 'only one float can be enlarged');
   assert.deepEqual(await bounds(firstTile), firstBounds);
   await until(async () => await firstTileQuality() === originalQuality, 'restored viewport drops back to its original tier');
-  await secondTile(`${query(floatControl('enlarge'))}.focus()`);
+  await clickScreenPoint(secondTile, floatPicture, 2);
+  await until(async () => !await isEnlarged(secondTile), 'a double click restores the second float');
+  assert.deepEqual(await bounds(secondTile), secondBounds);
+  await clickScreenPoint(secondTile, floatPicture, 2);
+  await until(() => isEnlarged(secondTile), 'the second float can enlarge again');
   await pressKey(secondTile, 'Escape', 27);
   await until(async () => !await isEnlarged(secondTile), 'Escape restores the second float');
   assert.deepEqual(await bounds(secondTile), secondBounds);

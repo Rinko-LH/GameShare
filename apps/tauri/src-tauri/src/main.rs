@@ -12,8 +12,8 @@ mod window_capture;
 
 use serde_json::{json, Value};
 use tauri::{
-    webview::NewWindowResponse, Emitter, Manager, Url, WebviewUrl, WebviewWindow,
-    WebviewWindowBuilder,
+    webview::{NewWindowFeatures, NewWindowResponse},
+    AppHandle, Emitter, Manager, Url, WebviewUrl, WebviewWindow, WebviewWindowBuilder,
 };
 use windows_sys::Win32::UI::Shell::ShellExecuteW;
 
@@ -54,20 +54,20 @@ fn tile_label(label: &str) -> bool {
         .is_some()
 }
 
-#[tauri::command]
-async fn open_tile(
-    window: WebviewWindow,
-    label: String,
-    title: String,
-    slot: usize,
-) -> Result<(), String> {
-    require_main(&window)?;
-    if !tile_label(&label) || slot >= 7 {
-        return Err("无效的浮窗序号".into());
+fn open_viewer_window(
+    app: &AppHandle,
+    url: Url,
+    features: NewWindowFeatures,
+) -> NewWindowResponse<tauri::Wry> {
+    if !local_page(&url) {
+        open_link(url);
+        return NewWindowResponse::Deny;
     }
-    let app = window.app_handle();
-    let url = WebviewUrl::App(format!("index.html?floatTile={label}").into());
-    let tile = WebviewWindowBuilder::new(app, label, url)
+    let Some((label, title, slot)) = tile_request(&url) else {
+        return NewWindowResponse::Deny;
+    };
+    let tile = WebviewWindowBuilder::new(app, label, WebviewUrl::External("about:blank".parse().unwrap()))
+        .window_features(features)
         .on_navigation(local_page)
         .on_new_window(|_, _| NewWindowResponse::Deny)
         .title(format!(
@@ -88,13 +88,36 @@ async fn open_tile(
         .focused(false)
         .minimizable(false)
         .skip_taskbar(true)
-        .build()
-        .map_err(|error| error.to_string())?;
-    if let Err(error) = float_tile_position::restore_and_track(&tile, slot).await {
-        eprintln!("无法恢复或记录浮窗位置：{error}");
+        .build();
+    match tile {
+        Ok(window) => {
+            let tracked_window = window.clone();
+            tauri::async_runtime::spawn(async move {
+                if let Err(error) = float_tile_position::restore_and_track(&tracked_window, slot).await {
+                    eprintln!("无法恢复或记录浮窗位置：{error}");
+                }
+            });
+            NewWindowResponse::Create { window }
+        }
+        Err(error) => {
+            eprintln!("无法创建浮窗：{error}");
+            NewWindowResponse::Deny
+        }
     }
-    let _ = tile.set_always_on_top(true);
-    Ok(())
+}
+
+fn tile_request(url: &Url) -> Option<(String, String, usize)> {
+    if url.path() != "/index.html" || url.fragment().is_some() {
+        return None;
+    }
+    let mut params = url.query_pairs();
+    let (label_key, label) = params.next()?;
+    let (title_key, title) = params.next()?;
+    let (slot_key, slot) = params.next()?;
+    let slot = slot.parse::<usize>().ok()?;
+    (label_key == "floatTile" && title_key == "title" && slot_key == "slot"
+        && tile_label(&label) && slot < 7 && params.next().is_none())
+        .then(|| (label.into_owned(), title.into_owned(), slot))
 }
 
 #[tauri::command]
@@ -116,8 +139,8 @@ fn tile_signal(window: WebviewWindow, label: String, message: Value) -> Result<(
     }
     let kind = message["kind"].as_str().unwrap_or("");
     let destination = match (window.label(), kind) {
-        ("main", "offer" | "peer" | "speaking") => label.as_str(),
-        (sender, "ready" | "answer" | "mute" | "mute-voice" | "toggle-picture" | "volume" | "playback-quality")
+        ("main", "peer" | "speaking") => label.as_str(),
+        (sender, "ready" | "mute" | "mute-voice" | "toggle-picture" | "volume" | "playback-quality")
             if sender == label =>
         {
             "main"
@@ -182,17 +205,14 @@ fn main() {
         .manage(float_tile_size::EnlargedTile::default())
         .setup(|app| {
             let window = &app.config().app.windows[0];
+            let handle = app.handle().clone();
             WebviewWindowBuilder::from_config(app, window)?
                 .on_navigation(local_page)
-                .on_new_window(|url, _| {
-                    open_link(url);
-                    NewWindowResponse::Deny
-                })
+                .on_new_window(move |url, features| open_viewer_window(&handle, url, features))
                 .build()?;
             Ok(())
         })
         .invoke_handler(tauri::generate_handler![
-            open_tile,
             close_tile,
             float_tile_size::set_tile_aspect_ratio,
             float_tile_size::toggle_tile_enlargement,

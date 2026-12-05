@@ -2,7 +2,7 @@ import { useCallback, useEffect, useRef, useState, type SyntheticEvent } from 'r
 import { useI18n } from './i18n';
 import { listenNative, native } from './tauri-native';
 import {
-  localTileDescription, MIN_FLOAT_OPACITY, readFloatAspect, readFloatOpacity, sendTileSignal,
+  MIN_FLOAT_OPACITY, readFloatAspect, readFloatOpacity, sendTileSignal,
   watchFloatAspect, watchFloatOpacity, writeFloatOpacity,
   type TileSignal,
 } from './tauri-tiles';
@@ -13,9 +13,16 @@ import { SpeakingPlayers } from './SpeakingPlayers';
 import { floatQualityForViewport, type FloatPlaybackQuality } from './float-video-quality';
 import './tauri-float-tile.css';
 
+const DRAG_THRESHOLD = 5;
+
+function isTileControl(target: EventTarget): boolean {
+  return target instanceof Element && Boolean(target.closest('button, .tilewin__slider, .hover-volume__panel, .tilewin__grip'));
+}
+
 export default function TauriFloatTile({ label }: { label: string }) {
   const t = useI18n();
   const video = useRef<HTMLVideoElement>(null);
+  const dragOrigin = useRef<{ x: number; y: number } | null>(null);
   const [peerState, setPeerState] = useState<FloatTilePeer | null>(null);
   const [speakingPlayers, setSpeakingPlayers] = useState<readonly SpeakingPlayer[]>([]);
   const [opacity, setOpacity] = useState(readFloatOpacity);
@@ -25,10 +32,10 @@ export default function TauriFloatTile({ label }: { label: string }) {
   const pendingRatio = useRef(Promise.resolve());
   const [playing, setPlaying] = useState(false);
   const [enlarged, setEnlarged] = useState(false);
-  const [enlargementBusy, setEnlargementBusy] = useState(false);
+  const enlargementBusy = useRef(false);
   const [enlargementError, setEnlargementError] = useState(false);
   const reportedQuality = useRef<FloatPlaybackQuality>();
-  const lastMeasuredEnlargement = useRef(false);
+  const previousCompactQuality = useRef<FloatPlaybackQuality>();
   const [error, setError] = useState('');
 
   useEffect(() => watchFloatOpacity(setOpacity), []);
@@ -58,22 +65,30 @@ export default function TauriFloatTile({ label }: { label: string }) {
   }, [label]);
 
   useEffect(() => {
+    function reportQuality(mode: FloatPlaybackQuality) {
+      if (mode === reportedQuality.current) return;
+      reportedQuality.current = mode;
+      void sendTileSignal(label, { kind: 'playback-quality', mode }).catch((reason) => {
+        if (reportedQuality.current === mode) reportedQuality.current = undefined;
+        console.error(reason);
+      });
+    }
+    if (enlarged) {
+      previousCompactQuality.current = undefined;
+      reportQuality('default');
+      return;
+    }
+
     let timer: ReturnType<typeof setTimeout>;
     let scaleQuery: MediaQueryList;
     function scheduleQuality() {
       clearTimeout(timer);
       timer = setTimeout(() => {
         const scale = window.devicePixelRatio;
-        const previous = lastMeasuredEnlargement.current === enlarged ? reportedQuality.current : undefined;
-        lastMeasuredEnlargement.current = enlarged;
         const mode = floatQualityForViewport(window.innerWidth * scale, window.innerHeight * scale,
-          videoRatio ?? 16 / 9, previous);
-        if (mode === reportedQuality.current) return;
-        reportedQuality.current = mode;
-        void sendTileSignal(label, { kind: 'playback-quality', mode }).catch((reason) => {
-          if (reportedQuality.current === mode) reportedQuality.current = undefined;
-          console.error(reason);
-        });
+          videoRatio ?? 16 / 9, previousCompactQuality.current);
+        previousCompactQuality.current = mode;
+        reportQuality(mode);
       }, 180);
     }
     function watchScale() {
@@ -92,8 +107,8 @@ export default function TauriFloatTile({ label }: { label: string }) {
   }, [enlarged, label, videoRatio]);
 
   const toggleEnlargement = useCallback(async () => {
-    if (enlargementBusy) return;
-    setEnlargementBusy(true);
+    if (enlargementBusy.current) return;
+    enlargementBusy.current = true;
     setEnlargementError(false);
     try {
       await native('toggle_tile_enlargement', { ratio: videoRatio });
@@ -101,9 +116,9 @@ export default function TauriFloatTile({ label }: { label: string }) {
       setEnlargementError(true);
       console.error(reason);
     } finally {
-      setEnlargementBusy(false);
+      enlargementBusy.current = false;
     }
-  }, [enlargementBusy, videoRatio]);
+  }, [videoRatio]);
   useEffect(() => {
     if (!enlarged) return;
     const restore = (event: KeyboardEvent) => {
@@ -117,35 +132,29 @@ export default function TauriFloatTile({ label }: { label: string }) {
   }, [enlarged, toggleEnlargement]);
   useEffect(() => {
     const player = video.current!;
-    const peer = new RTCPeerConnection({ iceServers: [] });
     let disposed = false;
     let speakingRevision = -1;
     let unlisten: (() => void) | undefined;
     const onError = (reason: unknown) => { if (!disposed) setError(String(reason)); };
-    peer.ontrack = ({ track }) => {
-      player.srcObject = new MediaStream([track]);
-      void player.play().catch(onError);
-    };
-    peer.onconnectionstatechange = () => {
-      if (peer.connectionState === 'failed') onError('浮窗视频连接失败');
-    };
+    const opener = window.opener as Window | null;
+    const unwatchTrack = opener?.gameShare?.floatTiles.watchVideoTrack?.(label, window, (track) => {
+      // Both windows refer to the original decoded track.
+      player.srcObject = track ? new MediaStream([track]) : null;
+      if (track) void player.play().catch((reason) => {
+        if (player.srcObject instanceof MediaStream && player.srcObject.getVideoTracks()[0] === track) onError(reason);
+      });
+    });
+    if (!unwatchTrack) onError('浮窗视频连接失败');
 
-    async function handle(message: TileSignal) {
+    function handle(message: TileSignal) {
       if (message.kind === 'speaking' && message.revision > speakingRevision) {
         speakingRevision = message.revision;
         setSpeakingPlayers(message.players);
       }
-      if (message.kind === 'peer' || message.kind === 'offer') {
-        setPeerState(message.peer);
-      }
-      if (message.kind === 'offer') {
-        await peer.setRemoteDescription(message.description);
-        const description = await localTileDescription(peer, await peer.createAnswer());
-        if (!disposed) await sendTileSignal(label, { kind: 'answer', description });
-      }
+      if (message.kind === 'peer') setPeerState(message.peer);
     }
     void listenNative<{ message: TileSignal }>('tile-signal', label, ({ message }) =>
-      void handle(message).catch(onError),
+      handle(message),
     ).then((stop) => {
       if (disposed) stop();
       else {
@@ -156,7 +165,7 @@ export default function TauriFloatTile({ label }: { label: string }) {
     return () => {
       disposed = true;
       unlisten?.();
-      peer.close();
+      unwatchTrack?.();
       player.srcObject = null;
     };
   }, [label]);
@@ -164,6 +173,7 @@ export default function TauriFloatTile({ label }: { label: string }) {
   const name = peerState?.name ?? t('tileFloat.defaultPeer');
   const voiceMuted = peerState?.voiceMuted ?? false;
   const pictureHidden = peerState?.pictureHidden ?? false;
+  const canToggleEnlargement = enlarged || (playing && !pictureHidden);
   const sharePaused = peerState?.shareAudioPaused ?? false;
   const shareMuted = sharePaused || (peerState?.muted ?? false);
   const shareAudioAction = pictureHidden
@@ -176,9 +186,27 @@ export default function TauriFloatTile({ label }: { label: string }) {
   };
 
   return <div className={`tilewin tilewin--tauri${playing ? '' : ' tilewin--idle'}`} data-tile-index={label}
-    onMouseDown={(event) => {
-      if (enlarged || event.button !== 0 || (event.target as Element).closest('.tilewin__actions, .tilewin__settings, .tilewin__grip')) return;
+    data-enlarged={enlarged}
+    onMouseDown={({ button, target, screenX, screenY }) => {
+      if (button !== 0) return;
+      dragOrigin.current = enlarged || isTileControl(target) ? null : { x: screenX, y: screenY };
+    }}
+    onMouseMove={({ buttons, screenX, screenY }) => {
+      const origin = dragOrigin.current;
+      if (!origin) return;
+      if (enlarged || !(buttons & 1)) {
+        dragOrigin.current = null;
+        return;
+      }
+      // Let stationary clicks reach the WebView before handing a drag to Windows.
+      if (Math.hypot(screenX - origin.x, screenY - origin.y) < DRAG_THRESHOLD) return;
+      dragOrigin.current = null;
       void native('plugin:window|start_dragging').catch(console.error);
+    }}
+    onMouseUp={() => { dragOrigin.current = null; }}
+    onMouseLeave={() => { dragOrigin.current = null; }}
+    onDoubleClick={({ button, target }) => {
+      if (button === 0 && canToggleEnlargement && !isTileControl(target)) void toggleEnlargement();
     }}>
     <video ref={video} className="tilewin__canvas tilewin__video" muted autoPlay playsInline
       hidden={pictureHidden} style={{ opacity }}
@@ -191,6 +219,10 @@ export default function TauriFloatTile({ label }: { label: string }) {
     <SpeakingPlayers players={speakingPlayers.filter(({ id }) => id === peerState?.peerId)} className="tilewin__speakers" />
     <div className="tilewin__bar">
       <div className="tilewin__header">
+        {canToggleEnlargement && <div className="tilewin__enlarge-hint">
+          <ViewerIcon name={enlarged ? 'restore' : 'fullscreen'} />
+          <span>{t(enlarged ? 'tileFloat.doubleClickRestore' : 'tileFloat.doubleClickEnlarge')}</span>
+        </div>}
         <span className="tilewin__name" title={name}>{name}</span>
         <div className="tilewin__actions">
           <button type="button" className="tilewin__action" data-float-action="picture"
@@ -211,11 +243,6 @@ export default function TauriFloatTile({ label }: { label: string }) {
               'aria-pressed': shareMuted, disabled: !peerState,
               title: shareAudioAction,
               onClick: () => void sendTileSignal(label, { kind: 'mute' }).catch(console.error) }} />
-          <button type="button" className="tilewin__action" data-float-action="enlarge" aria-pressed={enlarged}
-            aria-label={t('tileFloat.enlarge')} title={t(enlarged ? 'tileFloat.restoreSize' : 'tileFloat.enlarge')}
-            disabled={enlargementBusy || (!enlarged && (!playing || pictureHidden))} onClick={() => void toggleEnlargement()}>
-            <ViewerIcon name={enlarged ? 'restore' : 'fullscreen'} />
-          </button>
           <button type="button" className="tilewin__action" aria-label={t('win.close')} title={t('win.close')}
             onClick={() => void native('plugin:window|close').catch(console.error)}>
             <span className="winctl__glyph winctl__glyph--close" aria-hidden="true" />

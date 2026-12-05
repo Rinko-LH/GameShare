@@ -3,6 +3,10 @@ html:has(.tilewin--tauri) body,
   background: transparent;
 }
 
+.tilewin--tauri[data-enlarged='true'] {
+  cursor: default;
+}
+
 .tilewin--tauri .tilewin__video[hidden] {
   display: none;
 }
@@ -115,11 +119,6 @@ html:has(.tilewin--tauri) body,
   color: var(--warn);
 }
 
-.tilewin--tauri .tilewin__action[data-float-action='enlarge'][aria-pressed='true'] {
-  border-color: var(--accent);
-  color: var(--accent);
-}
-
 .tilewin--tauri .tilewin__action:disabled {
   color: var(--text-dim);
   cursor: default;
@@ -128,6 +127,29 @@ html:has(.tilewin--tauri) body,
 .tilewin--tauri .tilewin__action:hover:not(:disabled) {
   background: var(--bg-panel);
   border-color: var(--accent);
+}
+
+.tilewin--tauri .tilewin__enlarge-hint {
+  position: fixed;
+  top: 50%;
+  left: 50%;
+  transform: translate(-50%, -50%);
+  display: grid;
+  place-items: center;
+  gap: 6px;
+  width: max-content;
+  max-width: calc(100% - 16px);
+  pointer-events: none;
+  color: var(--text);
+  font: 600 clamp(14px, 8vh, 16px)/1.25 system-ui, sans-serif;
+  text-shadow: 0 1px 3px var(--bg), 0 0 2px var(--bg);
+}
+
+.tilewin--tauri .tilewin__enlarge-hint svg {
+  width: clamp(36px, 22vh, 48px);
+  height: auto;
+  opacity: 0.8;
+  filter: drop-shadow(0 1px 2px var(--bg));
 }
 
 .tilewin--tauri :is(button, input):focus-visible {
