@@ -1,5 +1,6 @@
 import {
   classifyProbe,
+  looksLikeTunnelUrl,
   type ServerReachability,
 } from '@game-share/shared';
 
@@ -26,7 +27,7 @@ const MAX_BODY_BYTES = 4_096;
  * **永不抛**：探测失败本身就是一种结论（`unreachable`），
  * 让它抛会把「诊断功能」变成「新的故障源」。
  */
-export async function probeSignalingAddress(url: string): Promise<ServerReachability> {
+export async function probeSignalingAddress(url: string, signal?: AbortSignal): Promise<ServerReachability> {
   const base = url.trim();
   if (base === '') return 'unknown';
 
@@ -39,7 +40,7 @@ export async function probeSignalingAddress(url: string): Promise<ServerReachabi
   try {
     const response = await fetch(target, {
       method: 'GET',
-      signal: controller.signal,
+      signal: signal ? AbortSignal.any([signal, controller.signal]) : controller.signal,
       // 明确不要任何缓存：同一个地址在隧道重启后可能从「本应用」变成
       // 「Cloudflare 错误页」，缓存会让判据停在过去。
       cache: 'no-store',
@@ -49,7 +50,8 @@ export async function probeSignalingAddress(url: string): Promise<ServerReachabi
     // 读一点就够判身份，且必须**限制长度**：
     // 对方挂个大页面时，readToEnd 会把它整个拉进内存。
     const body = await readBounded(response);
-    return classifyProbe(response.status, body);
+    const reach = classifyProbe(response.status, body);
+    return reach === 'tunnel-gone' && !looksLikeTunnelUrl(url) ? 'unknown' : reach;
   } catch (err) {
     // AbortError = 超时；TypeError = DNS/连接失败。
     // 两者都归到 unreachable：都是「没有应答」。

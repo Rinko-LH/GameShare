@@ -36,6 +36,7 @@ export type ConnectionState = 'idle' | 'connecting' | 'connected' | 'disconnecte
 
 /** request() 的超时时间：ack 迟迟不回就当作失败，避免 UI 卡在 loading */
 const REQUEST_TIMEOUT_MS = 10_000;
+const MAX_PENDING_ROOM_EVENTS = 256;
 
 /**
  * 把引擎层的连接错误翻译成「照着做就能修好」的提示。
@@ -99,6 +100,7 @@ export class SignalingError extends Error {
 export class SignalingClient {
   #socket: Socket | null = null;
   #roomSocketId: string | undefined;
+  #pendingRoomEvents: Array<() => void> | null = null;
   #heartbeatTimer: ReturnType<typeof setInterval> | null = null;
   #listeners = new Map<string, Set<(...args: unknown[]) => void>>();
 
@@ -153,6 +155,7 @@ export class SignalingClient {
 
   disconnect(): void {
     this.#roomSocketId = undefined;
+    this.#pendingRoomEvents = null;
     this.#stopHeartbeat();
     if (this.#socket) {
       this.#socket.removeAllListeners();
@@ -168,10 +171,16 @@ export class SignalingClient {
       this.#startHeartbeat();
     });
 
-    socket.on('disconnect', (reason: string) => {
+    socket.on('disconnect', (reason, description) => {
       this.#roomSocketId = undefined;
+      this.#pendingRoomEvents = null;
       this.#stopHeartbeat();
-      this.#emit('state', 'disconnected', reason);
+      const transport = socket.io.engine.transport.name;
+      const context = description && 'context' in description ? description.context : undefined;
+      const closeCode = typeof CloseEvent !== 'undefined' && context instanceof CloseEvent
+        ? `，关闭码 ${context.code}`
+        : '';
+      this.#emit('state', 'disconnected', `${reason}（${transport}${closeCode}）`);
     });
 
     socket.on('connect_error', (err: Error) => {
@@ -182,34 +191,36 @@ export class SignalingClient {
       this.#emit('error', payload);
     });
 
-    socket.on(ServerEvent.PeerJoined, (p: PeerJoinedPayload) => this.#emit('peerJoined', p.peer));
+    socket.on(ServerEvent.PeerJoined, (p: PeerJoinedPayload) => this.#receiveRoomEvent('peerJoined', p.peer));
     socket.on(ServerEvent.PeerLeft, (p: PeerLeftPayload) =>
-      this.#emit('peerLeft', p.peerId, p.reason),
+      this.#receiveRoomEvent('peerLeft', p.peerId, p.reason),
     );
-    socket.on(ServerEvent.PeerUpdated, (p: PeerUpdatedPayload) => this.#emit('peerUpdated', p.peer));
+    socket.on(ServerEvent.PeerUpdated, (p: PeerUpdatedPayload) =>
+      this.#receiveRoomEvent('peerUpdated', p.peer),
+    );
 
-    socket.on(ServerEvent.ShareStarted, (p: ShareStatePayload) => this.#emit('shareState', p));
-    socket.on(ServerEvent.ShareStopped, (p: ShareStatePayload) => this.#emit('shareState', p));
+    socket.on(ServerEvent.ShareStarted, (p: ShareStatePayload) => this.#receiveRoomEvent('shareState', p));
+    socket.on(ServerEvent.ShareStopped, (p: ShareStatePayload) => this.#receiveRoomEvent('shareState', p));
 
     // 以下三种为 P2P 信令，M1 起由 PeerManager 消费。
     // fromPeerId 只采信服务端注入的值。
     socket.on(ServerEvent.WebRtcOffer, (env: SignalEnvelope<WebRtcOfferPayload>) =>
-      this.#emit('offer', env.fromPeerId, env.payload),
+      this.#receiveRoomEvent('offer', env.fromPeerId, env.payload),
     );
     socket.on(ServerEvent.WebRtcAnswer, (env: SignalEnvelope<WebRtcAnswerPayload>) =>
-      this.#emit('answer', env.fromPeerId, env.payload),
+      this.#receiveRoomEvent('answer', env.fromPeerId, env.payload),
     );
     socket.on(ServerEvent.IceCandidate, (env: SignalEnvelope<IceCandidatePayload>) =>
-      this.#emit('iceCandidate', env.fromPeerId, env.payload),
+      this.#receiveRoomEvent('iceCandidate', env.fromPeerId, env.payload),
     );
     socket.on(ServerEvent.QualityRequest, (env: SignalEnvelope<QualityRequestPayload>) =>
-      this.#emit('qualityRequest', env.fromPeerId, env.payload),
+      this.#receiveRoomEvent('qualityRequest', env.fromPeerId, env.payload),
     );
     socket.on(ServerEvent.QualityChanged, (env: SignalEnvelope<QualityChangedPayload>) =>
-      this.#emit('qualityChanged', env.fromPeerId, env.payload),
+      this.#receiveRoomEvent('qualityChanged', env.fromPeerId, env.payload),
     );
     socket.on(ServerEvent.ViewQuality, (env: SignalEnvelope<ViewQualityPayload>) =>
-      this.#emit('viewQuality', env.fromPeerId, env.payload),
+      this.#receiveRoomEvent('viewQuality', env.fromPeerId, env.payload),
     );
   }
 
@@ -288,18 +299,56 @@ export class SignalingClient {
 
   /* ---------------- 房间操作 ---------------- */
 
+  async #requestRoom<T>(event: string, payload: unknown): Promise<T> {
+    if (this.#pendingRoomEvents || this.#roomSocketId !== undefined) {
+      throw new SignalingError({
+        code: ProtocolErrorCode.AlreadyInRoom,
+        message: '当前连接已在房间中或正在进入房间',
+      });
+    }
+    const pending: Array<() => void> = [];
+    this.#pendingRoomEvents = pending;
+    try {
+      const data = await this.#request<T>(event, payload);
+      if (this.#pendingRoomEvents !== pending) {
+        throw new SignalingError({ code: ProtocolErrorCode.Internal, message: '入房期间信令连接已变更' });
+      }
+      return data;
+    } catch (err) {
+      if (this.#pendingRoomEvents === pending) this.#pendingRoomEvents = null;
+      throw err;
+    }
+  }
+
+  #receiveRoomEvent<K extends keyof SignalingEvents>(event: K, ...args: Parameters<SignalingEvents[K]>): void {
+    const pending = this.#pendingRoomEvents;
+    if (pending) {
+      if (pending.length < MAX_PENDING_ROOM_EVENTS) pending.push(() => this.#emit(event, ...args));
+    } else if (this.#roomSocketId !== undefined) {
+      this.#emit(event, ...args);
+    }
+  }
+
+  /** 房间快照和 Mesh 都已就绪，可以按接收顺序补投先到的事件。 */
+  activateRoom(): void {
+    const pending = this.#pendingRoomEvents;
+    this.#pendingRoomEvents = null;
+    for (const deliver of pending ?? []) deliver();
+  }
+
   createRoom(nickname: string, allowIpJoin = false): Promise<RoomCreatedPayload> {
     const payload: CreateRoomPayload = { nickname, allowIpJoin };
-    return this.#request<RoomCreatedPayload>(ClientEvent.CreateRoom, payload);
+    return this.#requestRoom<RoomCreatedPayload>(ClientEvent.CreateRoom, payload);
   }
 
   joinRoom(roomCode: string, nickname: string, joinByIp = false): Promise<RoomJoinedPayload> {
     const payload: JoinRoomPayload = { roomCode, nickname, joinByIp };
-    return this.#request<RoomJoinedPayload>(ClientEvent.JoinRoom, payload);
+    return this.#requestRoom<RoomJoinedPayload>(ClientEvent.JoinRoom, payload);
   }
 
   leaveRoom(): Promise<LeaveRoomAckData> {
     this.#roomSocketId = undefined;
+    this.#pendingRoomEvents = null;
     return this.#request<LeaveRoomAckData>(ClientEvent.LeaveRoom, {});
   }
 

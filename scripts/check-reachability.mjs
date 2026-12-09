@@ -111,6 +111,7 @@ section('判据：那个地址现在返回的是不是本应用');
     R.classifyProbe(200, JSON.stringify({ service: 'some-other-app' })) === 'unknown',
   );
   check('反代 502 的通用错误页 ⇒ unknown（不硬猜）', R.classifyProbe(502, 'Bad Gateway') === 'unknown');
+  check('带 Cloudflare 标识的 502 ⇒ unknown', R.classifyProbe(502, '502 Bad Gateway | cloudflare') === 'unknown');
 
   // 认服务标识而不是认 200：cloudflare 出现在 body 里但也带 service 字段怎么办？
   // 理论上不该发生，但判据必须确定：以 service 标识为准。

@@ -20,12 +20,10 @@
  * 不靠错误码、不靠耗时，靠**那个地址现在返回的是不是本应用**：
  *
  * - 拿到本应用的 `/health` JSON ⇒ 服务在，地址是好的（问题在别处）
- * - 拿到 Cloudflare 的错误页 ⇒ **隧道没了**（地址已失效）
+ * - 拿到明确的 Cloudflare 隧道或 DNS 错误码 ⇒ 隧道当前不可用
  * - 什么都没有（超时 / 拒绝连接）⇒ 服务没起或被拦
  *
- * 关键在于「认得出对面是谁」：`trycloudflare.com` 在隧道不存在时返回的是
- * Cloudflare 自己的错误页（HTML 或 Cloudflare 状态的 JSON），
- * 里面**绝不会出现本应用的服务标识**，这比任何超时阈值都可靠。
+ * Cloudflare 自己也会返回通用网关错误页，这类错误不足以判断邀请网址是否还能使用。
  *
  * 纯函数、不碰网络 —— 网络那一层在 `probeSignalingAddress`（渲染层）。
  * 这样判据能被验收脚本直接测，且不必真起一个隧道。
@@ -37,14 +35,14 @@ export const SIGNALING_SERVICE_ID = 'game-share-signaling';
 /** Cloudflare 隧道地址的域名形态。判「这是不是个隧道地址」用 */
 const TUNNEL_HOST_PATTERN = /^[a-z0-9][a-z0-9-]*\.trycloudflare\.com$/i;
 
-/** Cloudflare 隧道不存在时错误页/响应里出现的标识 */
-const CLOUDFLARE_ERROR_PATTERN = /cloudflare|error\s*code|1033|1016|530/i;
+/** Cloudflare 找不到隧道或 DNS 路由时返回的错误码 */
+const CLOUDFLARE_TUNNEL_ERROR = /(?:\berror(?:\s+code)?\s*[:#]?\s*|"code"\s*:\s*)(?:1033|1016)\b/i;
 
 /** 判别结果 */
 export type ServerReachability =
   /** 确认是对面本应用的服务在应答 */
   | 'alive'
-  /** 确认是 Cloudflare 隧道的错误页 ⇒ 地址已失效，该找对方要新邀请 */
+  /** Cloudflare 当前无法找到可用隧道或 DNS 路由 */
   | 'tunnel-gone'
   /** 什么都没应答（超时 / 拒绝连接）⇒ 服务没起或被拦 */
   | 'unreachable'
@@ -106,8 +104,8 @@ export function classifyProbe(status: number, body: string): ServerReachability 
   // 也可能回 200，而那同样连不上。
   if (text.includes(SIGNALING_SERVICE_ID)) return 'alive';
 
-  // 是 Cloudflare 的错误页 ⇒ 隧道不存在
-  if (CLOUDFLARE_ERROR_PATTERN.test(text)) return 'tunnel-gone';
+  // 通用的 Cloudflare 502 页面也带品牌标识，只有具体错误码能判定隧道当前不可用。
+  if (status >= 400 && CLOUDFLARE_TUNNEL_ERROR.test(text)) return 'tunnel-gone';
 
   // 其余（反向代理的 502/503、自定义 404 页…）不能确定是谁，
   // 宁可说「不确定」也别给错处方 —— 给错处方比不给更糟。
@@ -139,14 +137,13 @@ export function describeReachability(
     case 'tunnel-gone':
       if (opts.isOwnTunnel) {
         return (
-          `隧道地址 ${host} 已经失效了。Cloudflare 的临时隧道每次重启都会换一个新地址，` +
-          `请重新准备邀请网址，再把新地址的邀请发给对方。`
+          `Cloudflare 当前找不到隧道 ${host}。请检查临时邀请网址是否仍在运行，` +
+          `如需重新准备邀请网址，再把新地址的邀请发给对方。`
         );
       }
       return (
-        `对方给的隧道地址 ${host} 已经失效了。Cloudflare 的临时隧道每次重启都会换一个新地址，` +
-        `他重启之后你手上这个就作废了。**请让他重新开一次隧道，然后把新的邀请发给你** —— ` +
-        `你自己这边不用改任何设置，重试多少次都没用。`
+        `Cloudflare 当前找不到隧道 ${host}。请让房主确认临时网址仍在运行，` +
+        `如果房主重开了隧道，请他重发邀请。你自己这边不用改连接设置。`
       );
 
     case 'unreachable':

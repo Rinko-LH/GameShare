@@ -69,6 +69,7 @@ function shareTurn(turn: TurnRelayPayload): IceServerConfig {
  */
 
 const MAX_LOG_LINES = 300;
+const MEDIA_RECONNECT_GRACE_MS = 15_000;
 
 /**
  * 诊断刷新间隔。
@@ -244,8 +245,8 @@ export class ShareSession {
   #lanOnly = false;
   #selectedMediaIp: string | null = null;
   #mediaBlocked = false;
-  /** 上一条连接状态日志，用于抑制重连风暴刷屏（见 #bindSignaling） */
-  #lastConnLog = '';
+  #disconnectProbe: AbortController | null = null;
+  #mediaRecoveryTimer: ReturnType<typeof setTimeout> | null = null;
   /** 诊断轮询定时器。见 #startDiagnosisPolling */
   #diagnosisTimer: ReturnType<typeof setInterval> | null = null;
 
@@ -310,11 +311,23 @@ export class ShareSession {
   #bindSignaling(): void {
     this.#unsubscribe = [
       this.signaling.on('state', (state, detail) => {
-        if (state === 'disconnected' || state === 'idle') this.#stopMic('连接断开');
+        const previous = this.#state.connection.state;
+        if (state === previous && state === 'disconnected') return;
+        this.#disconnectProbe?.abort();
+        this.#disconnectProbe = null;
+
         if (state === 'disconnected' && this.#state.room && !this.#leavingRoom) {
           this.#roomRecovery = {};
-          this.#teardownMesh();
-          this.#patch({ links: {}, remoteStreams: {}, remoteTracks: {}, remoteSharing: {} });
+          this.clearVoiceHolds();
+          // 信令与 WebRTC 走不同链路。等待重入房的短时间内，仍可用的音视频继续传输。
+          if (this.#mediaRecoveryTimer === null) {
+            this.#mediaRecoveryTimer = setTimeout(() => {
+              this.#mediaRecoveryTimer = null;
+              this.#clearRoomMedia('信令重连超时');
+            }, MEDIA_RECONNECT_GRACE_MS);
+          }
+        } else if (state === 'disconnected' || state === 'idle') {
+          this.#stopMic('连接断开');
         }
         this.#patch({
           connection: {
@@ -327,37 +340,21 @@ export class ShareSession {
             rttMs: state === 'connected' ? this.#state.connection.rttMs : null,
           },
         });
-        // Socket.IO 的 reconnection 是无限重试（1~5 秒一次）。服务器没起时
-        // 失败原因每轮都一样，照单全记会让日志面板每秒多一条重复内容，
-        // 真正有用的信息几秒钟就被挤出视野。只在「这条内容变了」时记一次。
         const line =
           state === 'connected'
             ? `已连接信令服务器 ${this.#serverUrl}`
             : state === 'connecting'
               ? `正在连接 ${this.#serverUrl} …`
               : state === 'disconnected'
-                ? `与信令服务器断开：${detail || '未知原因'}`
+                ? `${previous === 'connected' ? '与信令服务器断开' : '连接信令服务器失败'}：${detail || '未知原因'}`
                 : null;
-        if (line !== null && line !== this.#lastConnLog) {
-          this.#lastConnLog = line;
-          this.pushLog(line);
-        }
-        // 连上之后允许下一次断开重新记一条，否则「断开→重连→再断开」会静默
-        if (state === 'connected') {
-          this.#lastConnLog = '';
-          void this.#recoverRoom();
-        }
+        if (line !== null) this.pushLog(line);
 
-        // 断开时补一次主动探测。
-        //
-        // `connect_error` 只有一句 `xhr poll error`，而「对方隧道重启了（地址作废）」与
-        // 「对方服务没起」共用这一句话，处置却完全相反。这里探一下那个地址现在
-        // 返回的是不是本应用，把区别做出来再交给用户。详见 shared/reachability.ts。
-        //
-        // **只在第一次失败时探**：Socket.IO 的 reconnection 是无限重试，
-        // 每轮都探一次等于对着一个已死的地址反复发请求。
-        if (state === 'disconnected' && this.#lastConnLog === '' && detail) {
-          void this.#diagnoseUnreachable(detail);
+        if (state === 'connected') {
+          void this.#recoverRoom();
+        } else if (state === 'disconnected' && detail) {
+          this.#disconnectProbe = new AbortController();
+          void this.#diagnoseUnreachable(detail, this.#disconnectProbe.signal);
         }
       }),
 
@@ -418,41 +415,26 @@ export class ShareSession {
 
   /* ---------------- 连接与房间 ---------------- */
 
-  /**
-   * 探测连不上的那个地址，把「地址作废」与「连不上」区分开，再更新提示。
-   *
-   * **只更新界面，不额外写日志**：调用点已经记过一条断开了，
-   * 这里再记一条会把原因重复一遍（而日志面板默认收起，用户多半看不见）。
-   * 真正的价值在界面上那行提示 —— 它现在会直接说「请让他重发邀请」。
-   */
-  async #diagnoseUnreachable(transportHint: string): Promise<void> {
-    // 换地址了就别再探上一次那个 —— 那已经不是用户在等的地址了
+  /** 每次断线探测一次，连接状态变化时丢弃旧结果。 */
+  async #diagnoseUnreachable(transportHint: string, signal: AbortSignal): Promise<void> {
     const url = this.#serverUrl;
-    const reach = await probeSignalingAddress(url);
+    const reach = await probeSignalingAddress(url, signal);
 
-    // 探测期间用户可能已经断开或换了地址 ⇒ 丢弃这次结论，
-    // 否则会把「上一个地址的诊断」写到「当前地址」的界面上。
-    if (this.#serverUrl !== url) return;
+    if (signal.aborted) return;
 
     // 「这是不是我自己的隧道」：本机隧道开着时它的地址就是权威答案。
     // 判错的后果很具体 —— 客人会被叫去开隧道，而那毫无意义。
-    const ownTunnel = window.gameShare?.tunnel
-      ? (await window.gameShare.tunnel.getStatus()).url
-      : null;
-    const isOwnTunnel = ownTunnel !== null && ownTunnel === url;
+    const ownTunnel = await window.gameShare?.tunnel?.getStatus().catch(() => null);
+    if (signal.aborted) return;
+    const isOwnTunnel = ownTunnel?.url === url;
 
     const detail = mergeWithTransportError(transportHint, reach, url, { isOwnTunnel });
     this.#patch({
       connection: { ...this.#state.connection, detail, reach, isOwnTunnel },
     });
 
-    // 隧道作废这件事值得单独进日志：用户回头排查时它是关键时间点
     if (reach === 'tunnel-gone') {
-      this.pushLog(
-        isOwnTunnel
-          ? '隧道地址已失效（Cloudflare 每次重启都会换地址）—— 之前发出的邀请需要重发'
-          : '对方的隧道地址已失效 —— 需要请他重发一次邀请',
-      );
+      this.pushLog('信令地址探测：Cloudflare 当前找不到可用隧道');
     }
   }
 
@@ -480,6 +462,7 @@ export class ShareSession {
 
   disconnect(): void {
     this.#roomRecovery = null;
+    this.#clearMediaRecoveryTimer();
     this.#teardownMesh();
     this.stopShare();
     // 离场就把麦克风释放掉：房间都不在了还占着录音设备，托盘上的
@@ -539,7 +522,8 @@ export class ShareSession {
     const recovery = this.#roomRecovery;
     this.#roomRecovery = null;
     this.#leavingRoom = true;
-    this.#stopMic('离开房间');
+    this.#clearRoomMedia('离开房间');
+    this.stopShare();
     try {
       if (recovery?.join) await recovery.join.catch(() => {});
       if (!recovery || this.signaling.connected) await this.signaling.leaveRoom();
@@ -549,10 +533,9 @@ export class ShareSession {
       }
     } finally {
       this.#leavingRoom = false;
-      this.#teardownMesh();
+      this.#clearRoomMedia('离开房间');
       this.stopShare();
-      this.#stopMic('离开房间');
-      this.#patch({ room: null, links: {}, remoteStreams: {}, remoteTracks: {}, remoteSharing: {} });
+      this.#patch({ room: null });
       this.pushLog('已离开房间');
     }
   }
@@ -580,6 +563,7 @@ export class ShareSession {
       const detail = code === ProtocolErrorCode.RoomNotFound
         ? `原房间 ${room.roomCode} 已失效，请重新创建或获取新邀请。`
         : `无法恢复房间 ${room.roomCode}：${err instanceof Error ? err.message : String(err)}。请重新加入。`;
+      this.#clearRoomMedia('房间恢复失败');
       this.stopShare();
       this.#patch({ room: null, connection: { ...this.#state.connection, detail } });
       this.pushLog(detail);
@@ -603,6 +587,7 @@ export class ShareSession {
    * 不能提前建好再补 selfPeerId。
    */
   #enterRoom(roomCode: string, self: PeerInfo, peers: PeerInfo[], turn?: TurnRelayPayload): void {
+    this.#clearMediaRecoveryTimer();
     this.#teardownMesh();
 
     // 服务端在建房 / 加入的 ack 里已经把成员连同 `sharing` 一起带回来了，
@@ -623,6 +608,7 @@ export class ShareSession {
       remoteSharing,
     });
     this.#syncMesh(turn);
+    this.signaling.activateRoom();
   }
 
   /**
@@ -850,6 +836,18 @@ export class ShareSession {
     this.#stopDiagnosisPolling();
     this.#mesh?.close();
     this.#mesh = null;
+  }
+
+  #clearMediaRecoveryTimer(): void {
+    if (this.#mediaRecoveryTimer !== null) clearTimeout(this.#mediaRecoveryTimer);
+    this.#mediaRecoveryTimer = null;
+  }
+
+  #clearRoomMedia(reason: string): void {
+    this.#clearMediaRecoveryTimer();
+    this.#teardownMesh();
+    this.#stopMic(reason);
+    this.#patch({ links: {}, remoteStreams: {}, remoteTracks: {}, remoteSharing: {} });
   }
 
   /* ---------------- 麦克风（Voice Track） ---------------- */
@@ -1212,6 +1210,9 @@ export class ShareSession {
   /** 彻底释放：解绑信令订阅、关闭链路、停止采集与麦克风 */
   dispose(): void {
     this.#roomRecovery = null;
+    this.#clearMediaRecoveryTimer();
+    this.#disconnectProbe?.abort();
+    this.#disconnectProbe = null;
     for (const off of this.#unsubscribe) off();
     this.#unsubscribe = [];
     this.#teardownMesh();
