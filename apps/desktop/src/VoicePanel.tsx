@@ -47,7 +47,7 @@ export function VoicePanel({ session, busy, visible, run, binding, setBinding, r
   children?: ReactNode;
 }) {
   const state = useSyncExternalStore(session.subscribe, session.getState);
-  const { micEnabled, micTransmitting, micError, voiceMode, room } = state;
+  const { micEnabled, micPreferred, micTransmitting, micError, voiceMode, room } = state;
   const isTauri = window.gameShare?.runtime === 'tauri';
   const showTemporaryTalk = isTauri && voiceMode === 'push-to-talk' && !recording && (!binding || Boolean(error));
   const [candidate, setCandidate] = useState<VoiceBinding | null>(null);
@@ -97,19 +97,22 @@ export function VoicePanel({ session, busy, visible, run, binding, setBinding, r
     <div className="voice-control__header">
       <h2>{t('mic.title')}</h2>
       <div className={`voice-control__state${micTransmitting ? ' voice-control__state--live' : ''}`} role="status" data-voice-status>
-        {!micEnabled ? t('mic.closed') : micTransmitting ? t('mic.transmitting') : t('mic.waiting')}
+        {micTransmitting ? t('mic.transmitting')
+          : micEnabled ? t('mic.waiting')
+          : micPreferred ? t(room ? 'mic.inactive' : 'mic.enableOnJoin')
+          : t('mic.closed')}
       </div>
     </div>
     <div className="settings-options settings-options--three voice-control__options segmented-control" role="group"
       aria-label={t('mic.title')} data-mic-enabled={micEnabled}>
       <button type="button" data-voice-enable className="btn settings-option--divider-after"
-        aria-label={t(micEnabled ? 'mic.opened' : 'mic.closed')}
-        aria-pressed={micEnabled} title={t(micEnabled ? 'mic.on' : 'mic.off')}
-        disabled={busy} onClick={() => void run(() => session.setMicEnabled(!micEnabled, deviceId))}>
+        aria-label={t('mic.title')}
+        aria-pressed={micPreferred} title={t(micPreferred ? 'mic.on' : 'mic.off')}
+        disabled={busy} onClick={() => void run(() => session.setMicEnabled(!micPreferred, deviceId))}>
         <svg className="voice-control__mic-icon" width="16" height="16" viewBox="0 0 16 16" aria-hidden="true" focusable="false">
           <rect x="6" y="1.5" width="4" height="8" rx="2" />
           <path d="M3.75 7.5a4.25 4.25 0 0 0 8.5 0M8 11.75v2.5M6 14.25h4" />
-          {!micEnabled && <path d="m2 2 12 12" />}
+          {!micPreferred && <path d="m2 2 12 12" />}
         </svg>
       </button>
       {(['continuous', 'push-to-talk'] as const).map(mode => <button key={mode} type="button" data-voice-mode={mode}

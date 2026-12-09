@@ -1,6 +1,6 @@
 export type VoiceMode = 'continuous' | 'push-to-talk';
 export interface VoiceBinding { code: string; ctrl: boolean; alt: boolean; shift: boolean }
-export interface VoicePreferences { mode: VoiceMode; binding: VoiceBinding | null }
+export interface VoicePreferences { mode: VoiceMode; binding: VoiceBinding | null; micEnabled: boolean }
 export interface VoiceHotkeyStatus { pressed: boolean; error: string | null; revision: number }
 export interface VoiceHotkeyConfig { active: boolean; binding: VoiceBinding | null }
 export const VOICE_STORAGE_KEY = 'gs.voiceSettings';
@@ -31,13 +31,20 @@ export function describeVoiceBinding(binding: VoiceBinding | null): string {
   return [...(binding.ctrl ? ['Ctrl'] : []), ...(binding.alt ? ['Alt'] : []), ...(binding.shift ? ['Shift'] : []), code].join(' + ');
 }
 export function readVoicePreferences(): VoicePreferences {
+  let value;
   try {
-    const value = JSON.parse(window.localStorage.getItem(VOICE_STORAGE_KEY) ?? 'null');
-    return { mode: value?.mode === 'push-to-talk' ? 'push-to-talk' : 'continuous', binding: normalizeVoiceBinding(value?.binding) };
-  } catch { return { mode: 'continuous', binding: null }; }
+    value = JSON.parse(window.localStorage.getItem(VOICE_STORAGE_KEY) ?? 'null');
+  } catch { /* 存储不可用时使用默认值 */ }
+  return {
+    mode: value?.mode === 'push-to-talk' ? 'push-to-talk' : 'continuous',
+    binding: normalizeVoiceBinding(value?.binding),
+    micEnabled: value?.micEnabled === true,
+  };
 }
-export function saveVoicePreferences(value: VoicePreferences): void {
-  try { window.localStorage.setItem(VOICE_STORAGE_KEY, JSON.stringify(value)); } catch { /* 存储不可用不阻止语音 */ }
+export function saveVoicePreferences(patch: Partial<VoicePreferences>): void {
+  try {
+    window.localStorage.setItem(VOICE_STORAGE_KEY, JSON.stringify({ ...readVoicePreferences(), ...patch }));
+  } catch { /* 存储不可用不阻止语音 */ }
 }
 
 /** 重新启用或换键后必须先释放整组按键；只读取当前状态，不拦截输入。 */

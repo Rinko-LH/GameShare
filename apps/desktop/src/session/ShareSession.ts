@@ -1,5 +1,6 @@
 import { normalizeVideoBitrateLimit } from '../video-bitrate';
-import { readVoicePreferences, type VoiceMode } from '../voice-settings';
+import { readVoicePreferences, saveVoicePreferences, type VoiceMode } from '../voice-settings';
+import { readAudioDevicePreferences } from '../audio-devices';
 import { saveNicknamePreference } from '../nickname-preference';
 import { DEFAULT_SHARE_PRIORITY, readSharePriority, saveSharePriority, type SharePriority } from '../share-priority';
 import { DEFAULT_VIDEO_RESOLUTION, normalizeVideoResolution, qualityForResolution, type VideoResolution } from '../video-resolution';
@@ -146,6 +147,8 @@ export interface SessionState {
   audioFailure: AudioCaptureFailure | null;
   /** 麦克风是否正在采集。false 就是真的把设备释放了，不是静音 */
   micEnabled: boolean;
+  /** 用户保存的开关。设备释放后仍可在入房时恢复。 */
+  micPreferred: boolean;
   voiceMode: VoiceMode;
   micTransmitting: boolean;
   /** 麦克风开启失败的原因；正常时为 null */
@@ -211,6 +214,7 @@ const INITIAL_STATE: SessionState = {
   audioMode: null,
   audioFailure: null,
   micEnabled: false,
+  micPreferred: false,
   voiceMode: 'continuous',
   micTransmitting: false,
   micError: null,
@@ -226,11 +230,7 @@ export class ShareSession {
   #mesh: MeshManager | null = null;
   #roomRecovery: { join?: Promise<RoomJoinedPayload> } | null = null;
   #leavingRoom = false;
-  #state: SessionState = {
-    ...INITIAL_STATE,
-    sharePriority: readSharePriority(),
-    voiceMode: readVoicePreferences().mode,
-  };
+  #state: SessionState;
   #appAudioMuted = false;
   #micRequest = 0;
   #micStarting = false;
@@ -251,6 +251,13 @@ export class ShareSession {
   #diagnosisTimer: ReturnType<typeof setInterval> | null = null;
 
   constructor() {
+    const voice = readVoicePreferences();
+    this.#state = {
+      ...INITIAL_STATE,
+      sharePriority: readSharePriority(),
+      voiceMode: voice.mode,
+      micPreferred: voice.micEnabled,
+    };
     this.signaling = new SignalingClient();
     this.capture.onSourceEnded(() => {
       this.pushLog('采集源已关闭，停止共享');
@@ -609,6 +616,13 @@ export class ShareSession {
     });
     this.#syncMesh(turn);
     this.signaling.activateRoom();
+    if (this.#state.micPreferred && !this.mic.live) {
+      const deviceId = globalThis.window?.gameShare?.runtime === 'tauri'
+        ? readAudioDevicePreferences().inputDeviceId
+        : undefined;
+      // 开启失败由语音面板显示，房间仍可正常使用。
+      void this.#startMic(deviceId).catch(() => undefined);
+    }
   }
 
   /**
@@ -860,10 +874,18 @@ export class ShareSession {
    * 比直接报错难查得多。
    */
   async setMicEnabled(enabled: boolean, deviceId?: string): Promise<void> {
+    if (this.#state.micPreferred !== enabled) {
+      saveVoicePreferences({ micEnabled: enabled });
+      this.#patch({ micPreferred: enabled });
+    }
     if (!enabled) {
       this.#stopMic('用户关闭');
       return;
     }
+    await this.#startMic(deviceId);
+  }
+
+  async #startMic(deviceId?: string): Promise<void> {
     if (this.#micStarting || (this.mic.live && deviceId === undefined)) return;
 
     const request = ++this.#micRequest;
@@ -909,7 +931,7 @@ export class ShareSession {
     if (this.mic.track) this.mic.track.enabled = false;
     this.mic.stop();
     this.#mesh?.setLocalTrack('voice', null);
-    if (wasEnabled || this.#state.micTransmitting) {
+    if (wasEnabled || this.#state.micTransmitting || this.#state.micError) {
       this.#patch({ micEnabled: false, micTransmitting: false, micSettings: null, micError: null });
     }
     if (wasEnabled) this.pushLog(`麦克风已关闭（${reason}）`);

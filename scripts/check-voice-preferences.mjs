@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import { build } from 'esbuild';
 import fs from 'node:fs';
 import path from 'node:path';
+import { setImmediate } from 'node:timers/promises';
 import { pathToFileURL } from 'node:url';
 const root = path.resolve(import.meta.dirname, '..'), out = path.join(root, '.cache/voice-ptt/unit.mjs');
 fs.mkdirSync(path.dirname(out), { recursive: true });
@@ -9,12 +10,17 @@ await build({ stdin: { contents: `export * from './apps/desktop/src/voice-settin
 const V = await import(pathToFileURL(out));
 const binding = { code: 'KeyV', ctrl: true, alt: false, shift: false };
 const storage = new Map();
-globalThis.window = { localStorage: { getItem: k => storage.get(k) ?? null, setItem: (k, v) => storage.set(k, v) } };
-assert.deepEqual(V.readVoicePreferences(), { mode: 'continuous', binding: null });
+const localStorage = { getItem: k => storage.get(k) ?? null, setItem: (k, v) => storage.set(k, v) };
+globalThis.window = { localStorage };
+const defaults = { mode: 'continuous', binding: null, micEnabled: false };
+assert.deepEqual(V.readVoicePreferences(), defaults);
 V.saveVoicePreferences({ mode: 'push-to-talk', binding });
-assert.deepEqual(V.readVoicePreferences(), { mode: 'push-to-talk', binding });
-for (const raw of ['{', 'null', 'false', '{}', '{"mode":"bad","binding":{"code":"Tab"}}']) {
-  storage.set(V.VOICE_STORAGE_KEY, raw); assert.deepEqual(V.readVoicePreferences(), { mode: 'continuous', binding: null });
+assert.deepEqual(V.readVoicePreferences(), { mode: 'push-to-talk', binding, micEnabled: false });
+V.saveVoicePreferences({ micEnabled: true });
+V.saveVoicePreferences({ mode: 'continuous' });
+assert.deepEqual(V.readVoicePreferences(), { mode: 'continuous', binding, micEnabled: true });
+for (const raw of ['{', 'null', 'false', '{}', '{"mode":"bad","binding":{"code":"Tab"},"micEnabled":"true"}']) {
+  storage.set(V.VOICE_STORAGE_KEY, raw); assert.deepEqual(V.readVoicePreferences(), defaults);
 }
 for (const code of ['KeyA','KeyZ','Digit0','Digit9','F1','F12','Space','CapsLock','ArrowLeft','PageUp','Numpad0','NumpadAdd']) assert.ok(V.normalizeVoiceBinding({ ...binding, code }));
 for (const code of ['Tab','Escape','ControlLeft','MetaLeft','__proto__','KeyNotReal']) assert.equal(V.normalizeVoiceBinding({ ...binding, code }), null);
@@ -27,6 +33,7 @@ pressed.add(0x11); assert.equal(detector.sample(binding,down), true); pressed.ad
 pressed.delete(0x10); assert.equal(detector.sample(binding,down), true); pressed.delete(0x56); assert.equal(detector.sample(binding,down), false);
 Object.defineProperty(globalThis.window, 'localStorage', { get() { throw Error('Storage blocked'); } });
 assert.doesNotThrow(() => V.saveVoicePreferences({ mode:'continuous',binding:null })); assert.equal(V.readVoicePreferences().binding,null);
+Object.defineProperty(globalThis.window, 'localStorage', { value: localStorage });
 
 let pending = [];
 Object.defineProperty(globalThis.navigator, 'mediaDevices', { configurable:true, value: { getUserMedia: () => new Promise((resolve,reject) => pending.push({resolve,reject})) } });
@@ -55,6 +62,26 @@ session.setVoiceHeld('keyboard',true); assert.equal(live.track.enabled,false,'Ou
 session.setVoiceMode('continuous'); assert.equal(live.track.enabled,true);
 session.setVoiceMode('push-to-talk'); assert.equal(live.track.enabled,false);
 session.disconnect(); assert.equal(live.track.readyState,'ended');
+assert.equal(V.readVoicePreferences().micEnabled, true, 'Disconnect preserves the user preference');
+
+const restarted = new V.ShareSession();
+assert.equal(restarted.getState().micPreferred, true, 'A new session loads the saved microphone preference');
+assert.equal(pending.length, 0, 'Launching alone does not request the microphone');
+restarted.signaling.createRoom = async () => ({
+  roomCode: 'TEST12',
+  self: { peerId: 'self', nickname: 'new session', isHost: true, sharing: false },
+  peers: [],
+});
+await restarted.createRoom('new session');
+const restored = stream();
+pending.shift().resolve(restored);
+await setImmediate();
+assert.equal(restarted.getState().micEnabled, true, 'Entering a room restores microphone capture');
+await restarted.setMicEnabled(false);
+assert.equal(restored.track.readyState, 'ended');
+assert.equal(V.readVoicePreferences().micEnabled, false, 'Explicit mute persists');
+restarted.dispose();
+
 const denied = session.setMicEnabled(true); pending.shift().reject(new globalThis.DOMException('test','NotAllowedError'));
 await assert.rejects(denied,/权限/); assert.equal(session.getState().micTransmitting,false); session.dispose();
 delete globalThis.window;
