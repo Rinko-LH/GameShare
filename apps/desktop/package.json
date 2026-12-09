@@ -1,6 +1,6 @@
 {
   "name": "@game-share/desktop",
-  "version": "1.7.4",
+  "version": "1.7.5-beta.1",
   "private": true,
   "description": "GameShare 桌面客户端",
   "main": "dist-electron/main.cjs",

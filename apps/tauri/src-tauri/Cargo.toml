@@ -1,6 +1,6 @@
 [package]
 name = "gameshare-tauri"
-version = "1.7.4"
+version = "1.7.5-beta.1"
 description = "GameShare desktop client for WebView2"
 edition = "2021"
 
