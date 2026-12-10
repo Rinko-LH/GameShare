@@ -1651,6 +1651,15 @@ export default function App() {
             </button>
             {isTauri && (
               <a className="header-action header-action--external"
+                href="https://github.com/Rinko-LH/GameShare" target="_blank" rel="noopener noreferrer">
+                <svg className="header-action__icon" viewBox="0 0 16 16" aria-hidden="true" focusable="false">
+                  <path d="M7 3H4a1 1 0 0 0-1 1v8a1 1 0 0 0 1 1h8a1 1 0 0 0 1-1V9M9 3h4v4M13 3 7 9" />
+                </svg>
+                {t('updates.check')}
+              </a>
+            )}
+            {isTauri && (
+              <a className="header-action header-action--external"
                 href="https://qm.qq.com/q/EKT64MOFF0" target="_blank" rel="noopener noreferrer">
                 <svg className="header-action__icon" viewBox="0 0 16 16" aria-hidden="true" focusable="false">
                   <path d="M7 3H4a1 1 0 0 0-1 1v8a1 1 0 0 0 1 1h8a1 1 0 0 0 1-1V9M9 3h4v4M13 3 7 9" />

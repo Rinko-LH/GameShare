@@ -121,6 +121,7 @@ const ZH = {
   /* app / 顶栏 */
   'lang.toggle': 'EN',
   'lang.toggleTitle': '切换界面语言 / Switch UI language',
+  'updates.check': '检查更新',
   'feedback.joinGroup': '进群反馈',
   'preferences.title': '偏好设置',
   'preferences.floatRatio': '浮窗比例',
@@ -524,6 +525,7 @@ const EN: Dict = {
   'ip.serverFailed': 'Local server failed to start; check port 8080',
   'lang.toggle': '中文',
   'lang.toggleTitle': '切换界面语言 / Switch UI language',
+  'updates.check': 'Check for Updates',
   'feedback.joinGroup': 'Join QQ Group',
   'preferences.title': 'Preferences',
   'preferences.floatRatio': 'Floating window aspect ratio',
